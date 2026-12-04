@@ -1,0 +1,3144 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>神楽将棋 — 対CPU将棋</title>
+  <meta name="description" content="ブラウザ上で遊べる本格対CPU将棋。PVS探索・置換表・5手詰みソルバー・プロ棋戦定跡搭載。" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 108'><polygon points='50,4 88,21 95,102 5,102 12,21' fill='%23f0d396' stroke='%237c5320' stroke-width='5'/><text x='50' y='68' text-anchor='middle' font-size='52' font-weight='700' fill='%231c1208'>王</text></svg>" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    :root {
+      --background: #f6f4ef;
+      --card: #ffffff;
+      --foreground: #1c1917;
+      --muted-foreground: #57534e;
+      --border: #dfd9ce;
+      --primary: #9a5b13;
+      --primary-foreground: #ffffff;
+      --secondary: #ece7dc;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --background: #141210;
+        --card: #1e1b18;
+        --foreground: #f5f2eb;
+        --muted-foreground: #a8a29e;
+        --border: #332e28;
+        --primary: #d9822b;
+        --primary-foreground: #141210;
+        --secondary: #2a2520;
+      }
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", Roboto, sans-serif;
+    }
+    .shogi-font {
+      font-family: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "MS PMincho", "Times New Roman", serif;
+    }
+
+    .board-frame {
+      background: linear-gradient(145deg, #c9964c 0%, #a97432 50%, #8c5c22 100%);
+      box-shadow: 0 12px 28px -8px rgba(0, 0, 0, 0.35), inset 0 1px 1px rgba(255, 240, 210, 0.4);
+    }
+
+    .board-surface {
+      background-color: #e2b870;
+      background-image:
+        repeating-linear-gradient(
+          90deg,
+          rgba(139, 90, 32, 0.045) 0px,
+          rgba(139, 90, 32, 0.045) 2px,
+          transparent 2px,
+          transparent 11px
+        ),
+        linear-gradient(160deg, rgba(255, 243, 214, 0.22) 0%, rgba(180, 120, 42, 0.14) 100%);
+      box-shadow: inset 0 0 0 1.5px #3b260e;
+    }
+
+    .board-cell {
+      aspect-ratio: 11 / 12;
+      border-right: 1px solid rgba(59, 38, 14, 0.72);
+      border-bottom: 1px solid rgba(59, 38, 14, 0.72);
+      position: relative;
+      user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    .board-cell:nth-child(9n) { border-right: none; }
+    .board-cell:nth-child(n+73) { border-bottom: none; }
+
+    .komadai-wood {
+      background: linear-gradient(180deg, #d7ab62 0%, #c49348 100%);
+      box-shadow: inset 0 1px 0 rgba(255, 242, 214, 0.35), 0 2px 6px rgba(0, 0, 0, 0.18);
+      border: 1px solid #8a5e25;
+    }
+
+    .cell-last-move {
+      background-color: rgba(217, 119, 6, 0.30);
+    }
+    .cell-selected {
+      background-color: rgba(245, 158, 11, 0.45);
+      box-shadow: inset 0 0 0 2px #b45309;
+    }
+    .cell-check {
+      background: radial-gradient(circle, rgba(220, 38, 38, 0.48) 0%, rgba(220, 38, 38, 0.16) 72%);
+      animation: checkPulse 1.2s ease-in-out infinite;
+    }
+    .cell-hint-from {
+      box-shadow: inset 0 0 0 2.5px #059669;
+      background-color: rgba(16, 185, 129, 0.18);
+    }
+    .cell-hint-to {
+      box-shadow: inset 0 0 0 2.5px #059669;
+      background-color: rgba(16, 185, 129, 0.30);
+    }
+
+    @keyframes checkPulse {
+      0%, 100% { box-shadow: inset 0 0 0 2px rgba(220, 38, 38, 0.75); }
+      50% { box-shadow: inset 0 0 0 3px rgba(239, 68, 68, 1); }
+    }
+
+    .piece-wrap {
+      transition: transform 0.12s ease;
+      filter: drop-shadow(0 1.5px 1.5px rgba(45, 25, 5, 0.38));
+    }
+    .cell-selected .piece-wrap {
+      transform: scale(1.06) translateY(-1px);
+      filter: drop-shadow(0 4px 4px rgba(45, 25, 5, 0.42));
+    }
+    .piece-rotated {
+      transform: rotate(180deg);
+    }
+    .cell-selected .piece-wrap.piece-rotated {
+      transform: rotate(180deg) scale(1.06) translateY(-1px);
+    }
+
+    .legal-dot {
+      width: 28%;
+      height: 28%;
+      border-radius: 9999px;
+      background: rgba(59, 38, 14, 0.34);
+      pointer-events: none;
+    }
+    .legal-capture {
+      position: absolute;
+      inset: 3px;
+      border-radius: 4px;
+      border: 2.5px solid rgba(185, 28, 28, 0.65);
+      pointer-events: none;
+    }
+
+    .star-point {
+      position: absolute;
+      width: 6px;
+      height: 6px;
+      border-radius: 9999px;
+      background: #3b260e;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    .kifu-scroll::-webkit-scrollbar { width: 6px; }
+    .kifu-scroll::-webkit-scrollbar-thumb {
+      background: var(--border);
+      border-radius: 9999px;
+    }
+
+    @keyframes spinSlow {
+      to { transform: rotate(360deg); }
+    }
+    .spinner {
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--border);
+      border-top-color: var(--primary);
+      border-radius: 9999px;
+      animation: spinSlow 0.75s linear infinite;
+    }
+  </style>
+</head>
+<body class="bg-[var(--background)] text-[var(--foreground)] antialiased min-h-screen">
+  <!-- Shared SVG gradient for Shogi pieces -->
+  <svg width="0" height="0" class="absolute pointer-events-none" aria-hidden="true">
+    <defs>
+      <linearGradient id="koma-wood-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+        <stop offset="0%" stop-color="#fdf1d3" />
+        <stop offset="55%" stop-color="#f0d396" />
+        <stop offset="100%" stop-color="#d8ae63" />
+      </linearGradient>
+    </defs>
+  </svg>
+  <div class="max-w-[1140px] mx-auto px-3 sm:px-5 py-3 sm:py-4">
+
+    <!-- Header -->
+    <header class="flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-[var(--border)]">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="w-8 h-8 rounded-md board-frame flex items-center justify-center shrink-0">
+          <span class="shogi-font font-bold text-base text-[#2b1a08] leading-none">王</span>
+        </div>
+        <div class="min-w-0">
+          <h1 class="text-base sm:text-lg font-bold tracking-tight leading-tight flex items-center gap-2">
+            神楽将棋
+            <span class="text-xs font-medium px-2 py-0.5 rounded bg-[var(--card)] border border-[var(--border)] text-[var(--muted-foreground)]">対CPU</span>
+          </h1>
+          <p class="text-xs text-[var(--muted-foreground)] truncate">PVS・置換表・5手詰み探索・定跡搭載エンジン</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-1.5 flex-wrap">
+        <button id="btn-new" class="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+          新規対局
+        </button>
+        <button id="btn-flip" class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--secondary)] transition cursor-pointer" title="盤面の上下を反転">
+          盤面反転
+        </button>
+        <button id="btn-eval-toggle" class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--secondary)] transition cursor-pointer" title="形勢バー・評価値の表示切替">
+          形勢: 表示
+        </button>
+        <button id="btn-sound" class="px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--card)] border border-[var(--border)] hover:bg-[var(--secondary)] transition cursor-pointer" title="効果音のオン・オフ">
+          音: ON
+        </button>
+      </div>
+    </header>
+
+    <!-- Game Over Banner (hidden during play) -->
+    <div id="gameover-banner" class="hidden mb-3 px-4 py-3 rounded-lg bg-[var(--card)] border border-[var(--border)] flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-2.5">
+        <span id="gameover-badge" class="px-2.5 py-0.5 rounded text-xs font-bold bg-[var(--primary)] text-[var(--primary-foreground)]">対局終了</span>
+        <span id="gameover-text" class="text-sm font-semibold"></span>
+      </div>
+      <div class="flex items-center gap-2">
+        <button id="btn-rematch" class="px-3 py-1.5 rounded-md text-xs font-medium bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90 transition cursor-pointer">
+          もう一局指す
+        </button>
+      </div>
+    </div>
+
+    <!-- Main Layout -->
+    <main class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_328px] gap-4 sm:gap-5 items-start">
+
+      <!-- Left: Arena (Top Komadai + Eval Bar + 9x9 Board + Bottom Komadai) -->
+      <section class="flex flex-col items-center w-full min-w-0">
+        <div class="w-full max-w-[580px] space-y-2">
+
+          <!-- Top Player Info & Komadai -->
+          <div class="flex items-center justify-between gap-2 px-1">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="top-turn-dot" class="w-2.5 h-2.5 rounded-full bg-[var(--border)] shrink-0 transition-colors"></span>
+              <span id="top-label" class="text-xs sm:text-sm font-semibold truncate">△ 後手 CPU (最強)</span>
+              <span id="top-check-badge" class="hidden px-1.5 py-0.5 rounded text-xs font-bold bg-red-600 text-white">王手</span>
+            </div>
+            <div id="top-thinking" class="hidden flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
+              <div class="spinner"></div>
+              <span id="top-thinking-text">思考中…</span>
+            </div>
+          </div>
+
+          <div id="komadai-top" class="komadai-wood rounded-md px-2 py-1.5 min-h-[44px] flex items-center gap-1.5 flex-wrap"></div>
+
+          <!-- Eval Bar + Board Container -->
+          <div class="flex items-stretch gap-2 sm:gap-2.5 w-full">
+            <!-- Vertical Eval Bar -->
+            <div id="eval-bar-wrap" class="flex flex-col items-center justify-between w-6 sm:w-7 shrink-0 py-5 select-none">
+              <span id="eval-top-val" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] leading-none">50</span>
+              <div class="relative w-3.5 sm:w-4 flex-1 my-1.5 rounded-full overflow-hidden border border-[var(--border)] bg-stone-200 flex flex-col">
+                <div id="eval-bar-top" class="w-full bg-stone-200 transition-all duration-500" style="height: 50%"></div>
+                <div id="eval-bar-bottom" class="w-full bg-amber-700 flex-1 transition-all duration-500"></div>
+                <div class="absolute left-0 right-0 top-1/2 h-[1.5px] bg-stone-500/70"></div>
+              </div>
+              <span id="eval-bottom-val" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)] leading-none">50</span>
+            </div>
+
+            <!-- Shogi Board Outer Frame -->
+            <div class="flex-1 min-w-0 board-frame rounded-lg p-2 sm:p-3 relative">
+              <!-- File coordinates (top) -->
+              <div id="file-coords" class="grid grid-cols-9 pr-4 sm:pr-5 pb-1 text-center text-xs font-bold text-[#3b260e] select-none shogi-font">
+                <span>９</span><span>８</span><span>７</span><span>６</span><span>５</span><span>４</span><span>３</span><span>２</span><span>１</span>
+              </div>
+
+              <div class="flex items-stretch">
+                <!-- 9x9 Board Grid -->
+                <div class="flex-1 relative board-surface">
+                  <!-- Star points (星) -->
+                  <div class="star-point" style="left: 33.3333%; top: 33.3333%;"></div>
+                  <div class="star-point" style="left: 66.6667%; top: 33.3333%;"></div>
+                  <div class="star-point" style="left: 33.3333%; top: 66.6667%;"></div>
+                  <div class="star-point" style="left: 66.6667%; top: 66.6667%;"></div>
+
+                  <div id="shogi-board" class="grid grid-cols-9 w-full relative z-10"></div>
+
+                  <!-- Promotion Picker Overlay -->
+                  <div id="promo-modal" class="hidden absolute inset-0 z-30 bg-black/45 backdrop-blur-[1px] flex items-center justify-center p-4">
+                    <div class="bg-[var(--card)] border border-[var(--border)] rounded-xl p-4 shadow-xl w-full max-w-[260px] text-center space-y-3">
+                      <div class="text-sm font-bold">成りますか？</div>
+                      <div class="grid grid-cols-2 gap-3">
+                        <button id="promo-yes" class="flex flex-col items-center gap-1.5 p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] transition cursor-pointer">
+                          <div id="promo-yes-icon" class="w-12 h-13"></div>
+                          <span class="text-xs font-bold text-red-600">成る</span>
+                        </button>
+                        <button id="promo-no" class="flex flex-col items-center gap-1.5 p-2.5 rounded-lg border border-[var(--border)] hover:bg-[var(--secondary)] transition cursor-pointer">
+                          <div id="promo-no-icon" class="w-12 h-13"></div>
+                          <span class="text-xs font-semibold">不成</span>
+                        </button>
+                      </div>
+                      <button id="promo-cancel" class="w-full py-1.5 rounded-md text-xs text-[var(--muted-foreground)] hover:text-[var(--foreground)] cursor-pointer">
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <!-- Rank coordinates (right) -->
+                <div id="rank-coords" class="w-4 sm:w-5 pl-1 flex flex-col justify-around text-center text-xs font-bold text-[#3b260e] select-none shogi-font">
+                  <span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>七</span><span>八</span><span>九</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Komadai & Player Info -->
+          <div id="komadai-bottom" class="komadai-wood rounded-md px-2 py-1.5 min-h-[44px] flex items-center gap-1.5 flex-wrap"></div>
+
+          <div class="flex items-center justify-between gap-2 px-1">
+            <div class="flex items-center gap-2 min-w-0">
+              <span id="bottom-turn-dot" class="w-2.5 h-2.5 rounded-full bg-[var(--primary)] shrink-0 transition-colors"></span>
+              <span id="bottom-label" class="text-xs sm:text-sm font-semibold truncate">▲ 先手 あなた</span>
+              <span id="bottom-check-badge" class="hidden px-1.5 py-0.5 rounded text-xs font-bold bg-red-600 text-white">王手</span>
+            </div>
+            <div id="bottom-thinking" class="hidden flex items-center gap-1.5 text-xs text-[var(--muted-foreground)]">
+              <div class="spinner"></div>
+              <span id="bottom-thinking-text">思考中…</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Right: Controls, Engine Info & Kifu -->
+      <aside class="space-y-3 w-full min-w-0">
+
+        <!-- Match Settings & Actions -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-3">
+          <div class="space-y-1.5">
+            <label for="cpu-level" class="text-xs font-semibold text-[var(--muted-foreground)] block">CPUの強さ</label>
+            <select id="cpu-level" class="w-full px-2.5 py-1.5 rounded-md text-xs font-medium bg-[var(--background)] border border-[var(--border)] text-[var(--foreground)] cursor-pointer">
+              <option value="1">Lv.1 初級（練習用・弱め）</option>
+              <option value="2">Lv.2 中級（標準・約0.7秒）</option>
+              <option value="3">Lv.3 上級（強・約2.0秒）</option>
+              <option value="4" selected>Lv.4 最強（ガチ・約4.5秒）</option>
+              <option value="5">Lv.5 超最強（長考・約9.0秒）</option>
+            </select>
+          </div>
+
+          <div class="space-y-1.5">
+            <span class="text-xs font-semibold text-[var(--muted-foreground)] block">あなたの手番</span>
+            <div class="grid grid-cols-2 gap-1.5">
+              <button id="side-sente" class="py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent">
+                ▲ 先手（先攻）
+              </button>
+              <button id="side-gote" class="py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:bg-[var(--secondary)]">
+                △ 後手（後攻）
+              </button>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-3 gap-1.5 pt-1 border-t border-[var(--border)]">
+            <button id="btn-undo" class="py-1.5 px-2 rounded-md text-xs font-medium bg-[var(--background)] border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 transition cursor-pointer">
+              待った
+            </button>
+            <button id="btn-hint" class="py-1.5 px-2 rounded-md text-xs font-medium bg-[var(--background)] border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 transition cursor-pointer">
+              ヒント
+            </button>
+            <button id="btn-resign" class="py-1.5 px-2 rounded-md text-xs font-medium bg-[var(--background)] border border-[var(--border)] hover:bg-[var(--secondary)] disabled:opacity-40 transition cursor-pointer text-red-600">
+              投了
+            </button>
+          </div>
+        </div>
+
+        <!-- Engine Telemetry -->
+        <div id="engine-panel" class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-[var(--muted-foreground)]">AI形勢・読み筋</span>
+            <span id="eval-badge" class="text-xs font-mono font-semibold tabular-nums px-2 py-0.5 rounded bg-[var(--background)] border border-[var(--border)]">
+              互角 (0)
+            </span>
+          </div>
+          <div id="engine-stats" class="text-xs font-mono tabular-nums text-[var(--muted-foreground)]">
+            待機中 · 定跡308局面読込済
+          </div>
+          <div id="engine-pv" class="text-xs text-[var(--foreground)] bg-[var(--background)] border border-[var(--border)] rounded px-2.5 py-1.5 min-h-[34px] leading-relaxed break-words">
+            対局を開始してください
+          </div>
+        </div>
+
+        <!-- Kifu (Move History) -->
+        <div class="bg-[var(--card)] border border-[var(--border)] rounded-lg p-3.5 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-xs font-semibold text-[var(--muted-foreground)]">
+              棋譜 <span id="move-count" class="font-mono tabular-nums">(0手)</span>
+            </span>
+            <button id="btn-copy-kifu" class="px-2 py-0.5 rounded text-xs font-medium bg-[var(--background)] border border-[var(--border)] hover:bg-[var(--secondary)] transition cursor-pointer">
+              コピー
+            </button>
+          </div>
+          <div id="kifu-list" class="kifu-scroll h-[220px] lg:h-[270px] overflow-y-auto bg-[var(--background)] border border-[var(--border)] rounded p-2 text-xs font-mono space-y-1">
+            <div class="text-[var(--muted-foreground)] text-center py-6">まだ手が指されていません</div>
+          </div>
+        </div>
+      </aside>
+    </main>
+  </div>
+
+  <!-- ====================================================================== -->
+  <!-- KAGURA SHOGI ENGINE (Embedded for both Main Thread & Blob Web Worker)  -->
+  <!-- ====================================================================== -->
+  <script id="kagura-engine">
+(function (root) {
+  'use strict';
+
+  const EMPTY = 0;
+  const FU = 1, KY = 2, KE = 3, GI = 4, KI = 5, KA = 6, HI = 7, OU = 8;
+  const PROM = 8;
+  const TO = 9, NY = 10, NK = 11, NG = 12, UM = 14, RY = 15;
+
+  const SENTE = 0;
+  const GOTE = 1;
+  const GOTE_BIT = 16;
+
+  const INF = 30000;
+  const MATE_SCORE = 29000;
+  const MAX_PLY = 64;
+  const DROP_OFFSET = 81;
+
+  function encodeMove(from, to, prom, pt, cap) {
+    return to | (from << 7) | (prom << 14) | (pt << 15) | (cap << 19);
+  }
+  function moveTo(m) { return m & 0x7F; }
+  function moveFrom(m) { return (m >> 7) & 0x7F; }
+  function moveProm(m) { return (m >> 14) & 1; }
+  function movePt(m) { return (m >> 15) & 0xF; }
+  function moveCap(m) { return (m >> 19) & 0xF; }
+  function isDropMove(m) { return ((m >> 7) & 0x7F) >= DROP_OFFSET; }
+
+  const SQ_R = new Int8Array(81);
+  const SQ_C = new Int8Array(81);
+  const CHEB_DIST = new Int8Array(81 * 81);
+  for (let sq = 0; sq < 81; sq++) {
+    SQ_R[sq] = (sq / 9) | 0;
+    SQ_C[sq] = sq % 9;
+  }
+  for (let a = 0; a < 81; a++) {
+    const ar = SQ_R[a], ac = SQ_C[a];
+    for (let b = 0; b < 81; b++) {
+      const dr = Math.abs(ar - SQ_R[b]);
+      const dc = Math.abs(ac - SQ_C[b]);
+      CHEB_DIST[a * 81 + b] = dr > dc ? dr : dc;
+    }
+  }
+
+  const DR8 = new Int8Array([-1, -1, 0, 1, 1, 1, 0, -1]);
+  const DC8 = new Int8Array([0, 1, 1, 1, 0, -1, -1, -1]);
+  const DSQ8 = new Int8Array([-9, -8, 1, 10, 9, 8, -1, -10]);
+
+  const RAY_LEN = new Int8Array(81 * 8);
+  for (let sq = 0; sq < 81; sq++) {
+    const r = SQ_R[sq], c = SQ_C[sq];
+    for (let d = 0; d < 8; d++) {
+      let nr = r + DR8[d], nc = c + DC8[d], len = 0;
+      while (nr >= 0 && nr < 9 && nc >= 0 && nc < 9) {
+        len++;
+        nr += DR8[d];
+        nc += DC8[d];
+      }
+      RAY_LEN[sq * 8 + d] = len;
+    }
+  }
+
+  const STEP_DIRS = [
+    {
+      [FU]: [[-1, 0]],
+      [KE]: [[-2, -1], [-2, 1]],
+      [GI]: [[-1, -1], [-1, 0], [-1, 1], [1, -1], [1, 1]],
+      [KI]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0]],
+      [OU]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]],
+      [TO]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0]],
+      [NY]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0]],
+      [NK]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0]],
+      [NG]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, 0]],
+      [UM]: [[-1, 0], [0, -1], [0, 1], [1, 0]],
+      [RY]: [[-1, -1], [-1, 1], [1, -1], [1, 1]],
+    },
+    {
+      [FU]: [[1, 0]],
+      [KE]: [[2, -1], [2, 1]],
+      [GI]: [[1, -1], [1, 0], [1, 1], [-1, -1], [-1, 1]],
+      [KI]: [[1, -1], [1, 0], [1, 1], [0, -1], [0, 1], [-1, 0]],
+      [OU]: [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]],
+      [TO]: [[1, -1], [1, 0], [1, 1], [0, -1], [0, 1], [-1, 0]],
+      [NY]: [[1, -1], [1, 0], [1, 1], [0, -1], [0, 1], [-1, 0]],
+      [NK]: [[1, -1], [1, 0], [1, 1], [0, -1], [0, 1], [-1, 0]],
+      [NG]: [[1, -1], [1, 0], [1, 1], [0, -1], [0, 1], [-1, 0]],
+      [UM]: [[-1, 0], [0, -1], [0, 1], [1, 0]],
+      [RY]: [[-1, -1], [-1, 1], [1, -1], [1, 1]],
+    }
+  ];
+
+  const STEP_TARGETS = new Array(32 * 81);
+  for (let side = 0; side < 2; side++) {
+    for (let pt = 1; pt <= 15; pt++) {
+      const dirs = STEP_DIRS[side][pt];
+      if (!dirs) continue;
+      const base = (side * 16 + pt) * 81;
+      for (let sq = 0; sq < 81; sq++) {
+        const r = SQ_R[sq], c = SQ_C[sq];
+        const list = [];
+        for (let i = 0; i < dirs.length; i++) {
+          const nr = r + dirs[i][0], nc = c + dirs[i][1];
+          if (nr >= 0 && nr < 9 && nc >= 0 && nc < 9) list.push(nr * 9 + nc);
+        }
+        STEP_TARGETS[base + sq] = new Int8Array(list);
+      }
+    }
+  }
+
+  const SLIDER_DIRS = [
+    { [KY]: [0], [KA]: [1, 3, 5, 7], [HI]: [0, 2, 4, 6], [UM]: [1, 3, 5, 7], [RY]: [0, 2, 4, 6] },
+    { [KY]: [4], [KA]: [1, 3, 5, 7], [HI]: [0, 2, 4, 6], [UM]: [1, 3, 5, 7], [RY]: [0, 2, 4, 6] }
+  ];
+
+  const M_FU = 1 << FU, M_KY = 1 << KY, M_KE = 1 << KE, M_GI = 1 << GI;
+  const M_KI = 1 << KI, M_KA = 1 << KA, M_HI = 1 << HI, M_OU = 1 << OU;
+  const M_TO = 1 << TO, M_NY = 1 << NY, M_NK = 1 << NK, M_NG = 1 << NG;
+  const M_UM = 1 << UM, M_RY = 1 << RY;
+  const M_GOLD = M_KI | M_TO | M_NY | M_NK | M_NG;
+  const M_ORTH = M_HI | M_RY;
+  const M_DIAG = M_KA | M_UM;
+
+  const ADJ_MASK = [
+    new Int32Array([
+      M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_OU | M_DIAG | M_RY,
+      M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_GOLD | M_OU | M_DIAG | M_RY,
+      M_FU | M_KY | M_GI | M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_GOLD | M_OU | M_DIAG | M_RY,
+      M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_OU | M_DIAG | M_RY,
+    ]),
+    new Int32Array([
+      M_FU | M_KY | M_GI | M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_GOLD | M_OU | M_DIAG | M_RY,
+      M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_OU | M_DIAG | M_RY,
+      M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_OU | M_DIAG | M_RY,
+      M_GOLD | M_OU | M_ORTH | M_UM,
+      M_GI | M_GOLD | M_OU | M_DIAG | M_RY,
+    ])
+  ];
+
+  const RAY_MASK = [
+    new Int32Array([M_ORTH, M_DIAG, M_ORTH, M_DIAG, M_ORTH | M_KY, M_DIAG, M_ORTH, M_DIAG]),
+    new Int32Array([M_ORTH | M_KY, M_DIAG, M_ORTH, M_DIAG, M_ORTH, M_DIAG, M_ORTH, M_DIAG])
+  ];
+
+  const KNIGHT_SRC = [new Array(81), new Array(81)];
+  for (let sq = 0; sq < 81; sq++) {
+    const r = SQ_R[sq], c = SQ_C[sq];
+    const sList = [], gList = [];
+    if (r + 2 < 9) {
+      if (c - 1 >= 0) sList.push((r + 2) * 9 + (c - 1));
+      if (c + 1 < 9) sList.push((r + 2) * 9 + (c + 1));
+    }
+    if (r - 2 >= 0) {
+      if (c - 1 >= 0) gList.push((r - 2) * 9 + (c - 1));
+      if (c + 1 < 9) gList.push((r - 2) * 9 + (c + 1));
+    }
+    KNIGHT_SRC[0][sq] = new Int8Array(sList);
+    KNIGHT_SRC[1][sq] = new Int8Array(gList);
+  }
+
+  let rngState = 0x9E3779B9;
+  function rand32() {
+    let x = rngState | 0;
+    x ^= x << 13; x ^= x >>> 17; x ^= x << 5;
+    rngState = x;
+    return x >>> 0;
+  }
+
+  const ZOB_BOARD_HI = new Uint32Array(81 * 32);
+  const ZOB_BOARD_LO = new Uint32Array(81 * 32);
+  const ZOB_HAND_HI = new Uint32Array(2 * 8 * 19);
+  const ZOB_HAND_LO = new Uint32Array(2 * 8 * 19);
+  for (let i = 0; i < ZOB_BOARD_HI.length; i++) { ZOB_BOARD_HI[i] = rand32(); ZOB_BOARD_LO[i] = rand32(); }
+  for (let i = 0; i < ZOB_HAND_HI.length; i++) { ZOB_HAND_HI[i] = rand32(); ZOB_HAND_LO[i] = rand32(); }
+  const ZOB_SIDE_HI = rand32();
+  const ZOB_SIDE_LO = rand32();
+
+  const VAL_BOARD = new Int16Array([0, 100, 340, 390, 550, 600, 890, 1040, 0, 560, 530, 540, 570, 0, 1220, 1380]);
+  const VAL_HAND = new Int16Array([0, 115, 375, 430, 605, 655, 960, 1130]);
+  const VAL_SEE = new Int16Array([0, 100, 340, 390, 550, 600, 890, 1040, 15000, 560, 530, 540, 570, 0, 1220, 1380]);
+
+  const PST_SENTE = new Array(16);
+  const PST_GOTE = new Array(16);
+  (function buildPST() {
+    const raw = {
+      [FU]: [
+         0, 0, 0, 0, 0, 0, 0, 0, 0,
+        35,38,42,45,48,45,42,38,35,
+        25,30,35,38,42,38,35,30,25,
+        12,16,22,24,28,24,22,16,12,
+         4, 8,12,14,16,14,12, 8, 4,
+         0, 4, 6, 8, 8, 8, 6, 4, 0,
+        -2, 2, 2, 0, 0, 0, 2, 2,-2,
+        -8,-4,-4,-4,-4,-4,-4,-4,-8,
+         0, 0, 0, 0, 0, 0, 0, 0, 0
+      ],
+      [KY]: [
+         0, 0, 0, 0, 0, 0, 0, 0, 0,
+        18,18,18,18,18,18,18,18,18,
+        12,14,14,14,14,14,14,14,12,
+         6, 8,10,10,10,10,10, 8, 6,
+         2, 4, 6, 6, 6, 6, 6, 4, 2,
+         0, 2, 4, 4, 4, 4, 4, 2, 0,
+         0, 0, 2, 2, 2, 2, 2, 0, 0,
+         2, 0, 0, 0, 0, 0, 0, 0, 2,
+         4,-4,-2,-2,-2,-2,-2,-4, 4
+      ],
+      [KE]: [
+         0, 0, 0, 0, 0, 0, 0, 0, 0,
+         0, 0, 0, 0, 0, 0, 0, 0, 0,
+        20,28,34,38,38,38,34,28,20,
+        14,24,30,32,34,32,30,24,14,
+         4,16,22,24,24,24,22,16, 4,
+        -6, 8,14,16,16,16,14, 8,-6,
+       -10, 4,12,12,12,12,12, 4,-10,
+       -18,-6, 0, 0, 0, 0, 0,-6,-18,
+       -16, 2,-6,-8,-8,-8,-6, 2,-16
+      ],
+      [GI]: [
+        -8,-4, 0, 4, 4, 4, 0,-4,-8,
+         4,12,18,22,24,22,18,12, 4,
+        10,20,28,30,32,30,28,20,10,
+         8,18,24,28,28,28,24,18, 8,
+         4,14,22,26,26,26,22,14, 4,
+         0,10,18,24,22,24,18,10, 0,
+        -4, 8,18,18,16,18,18, 8,-4,
+        -6,12,18,14,12,14,18,12,-6,
+       -14,-4, 2,-2,-6,-2, 2,-4,-14
+      ],
+      [KI]: [
+        -8, 0, 4, 6, 8, 6, 4, 0,-8,
+         4,14,20,24,26,24,20,14, 4,
+         6,16,22,26,28,26,22,16, 6,
+         2,10,16,20,22,20,16,10, 2,
+        -2, 6,12,16,16,16,12, 6,-2,
+        -4, 4,12,16,16,16,12, 4,-4,
+        -4, 8,16,18,18,18,16, 8,-4,
+        -4,14,22,22,20,22,22,14,-4,
+       -10, 2, 8, 8, 4, 8, 8, 2,-10
+      ],
+      [KA]: [
+        -6, 0, 4, 6, 6, 6, 4, 0,-6,
+         2,12,16,18,18,18,16,12, 2,
+         4,16,24,24,24,24,24,16, 4,
+         4,14,24,28,28,28,24,14, 4,
+         2,12,22,28,30,28,22,12, 2,
+         0,10,20,22,24,22,20,10, 0,
+         2,12,18,18,18,18,18,12, 2,
+         0,10,10,12,12,12,10,10, 0,
+        -8,-4, 2, 4, 2, 4, 2,-4,-8
+      ],
+      [HI]: [
+        18,26,30,32,32,32,30,26,18,
+        20,28,32,34,34,34,32,28,20,
+        16,24,28,28,28,28,28,24,16,
+         8,14,16,16,18,16,16,14, 8,
+         4,12,14,16,18,16,14,12, 4,
+         4,12,14,14,16,14,14,12, 4,
+         4,10,12,12,12,12,12,10, 4,
+         2,16,12,14,14,14,12,16, 2,
+         0, 8, 6, 8, 8, 8, 6, 8, 0
+      ],
+      [OU]: [
+       -50,-45,-45,-45,-45,-45,-45,-45,-50,
+       -50,-45,-45,-45,-45,-45,-45,-45,-50,
+       -50,-45,-45,-45,-45,-45,-45,-45,-50,
+       -45,-40,-40,-40,-40,-40,-40,-40,-45,
+       -40,-35,-35,-35,-35,-35,-35,-35,-40,
+       -30,-25,-25,-25,-28,-25,-25,-25,-30,
+       -10,  0,  4, -6,-14, -6,  4,  0,-10,
+        14, 34, 30, 10, -8, 10, 30, 34, 14,
+        22, 32, 22,  4,-18,  4, 22, 32, 22
+      ],
+      [TO]: [
+        10,16,22,26,28,26,22,16,10,
+        24,34,42,46,48,46,42,34,24,
+        28,38,46,52,54,52,46,38,28,
+        20,30,38,42,44,42,38,30,20,
+        10,20,26,30,32,30,26,20,10,
+         2,10,16,20,20,20,16,10, 2,
+        -4, 4,10,12,12,12,10, 4,-4,
+        -8, 0, 6, 8, 8, 8, 6, 0,-8,
+       -12,-4, 2, 4, 2, 4, 2,-4,-12
+      ],
+      [UM]: [
+        18,28,34,38,40,38,34,28,18,
+        26,38,46,50,52,50,46,38,26,
+        30,44,54,58,60,58,54,44,30,
+        28,42,52,58,62,58,52,42,28,
+        24,38,48,56,58,56,48,38,24,
+        18,32,42,48,50,48,42,32,18,
+        14,26,36,40,42,40,36,26,14,
+        10,22,30,34,34,34,30,22,10,
+         4,14,20,24,24,24,20,14, 4
+      ],
+      [RY]: [
+        30,42,48,52,54,52,48,42,30,
+        36,48,56,60,62,60,56,48,36,
+        34,46,54,58,60,58,54,46,34,
+        24,36,44,48,50,48,44,36,24,
+        18,28,36,40,42,40,36,28,18,
+        14,24,30,34,36,34,30,24,14,
+        12,22,28,30,32,30,28,22,12,
+        10,20,26,28,28,28,26,20,10,
+         8,16,22,24,24,24,22,16, 8
+      ]
+    };
+    raw[NY] = raw[TO]; raw[NK] = raw[TO]; raw[NG] = raw[TO];
+    for (let pt = 0; pt < 16; pt++) {
+      PST_SENTE[pt] = new Int16Array(81);
+      PST_GOTE[pt] = new Int16Array(81);
+      if (raw[pt]) {
+        for (let sq = 0; sq < 81; sq++) {
+          PST_SENTE[pt][sq] = raw[pt][sq];
+          PST_GOTE[pt][80 - sq] = raw[pt][sq];
+        }
+      }
+    }
+  })();
+
+  const TT_BITS = 20;
+  const TT_SIZE = 1 << TT_BITS;
+  const TT_MASK = TT_SIZE - 1;
+  const TT_EXACT = 1, TT_LOWER = 2, TT_UPPER = 3;
+
+  const LMR_TABLE = new Int8Array(64 * 64);
+  for (let d = 1; d < 64; d++) {
+    for (let m = 1; m < 64; m++) {
+      LMR_TABLE[d * 64 + m] = Math.max(0, Math.floor(0.65 + Math.log(d) * Math.log(m) / 2.25));
+    }
+  }
+
+  class ShogiEngine {
+    constructor(allocateTT) {
+      this.board = new Uint8Array(81);
+      this.hands = new Int8Array(16);
+      this.turn = SENTE;
+      this.kingSq = new Int8Array([76, 4]);
+      this.hashHi = 0;
+      this.hashLo = 0;
+      this.matScore = 0;
+      this.ply = 0;
+      this.gamePly = 0;
+
+      this.histHi = new Uint32Array(1024);
+      this.histLo = new Uint32Array(1024);
+      this.histCheck = new Uint8Array(1024);
+
+      this.uCap = new Uint8Array(MAX_PLY + 32);
+      this.uHashHi = new Uint32Array(MAX_PLY + 32);
+      this.uHashLo = new Uint32Array(MAX_PLY + 32);
+      this.uMat = new Int32Array(MAX_PLY + 32);
+      this.uKing = new Int8Array(MAX_PLY + 32);
+
+      this.moveBuf = new Int32Array((MAX_PLY + 4) * 600);
+      this.scoreBuf = new Int32Array((MAX_PLY + 4) * 600);
+
+      this.hasTT = allocateTT !== false;
+      if (this.hasTT) {
+        this.ttKeyHi = new Uint32Array(TT_SIZE);
+        this.ttKeyLo = new Uint32Array(TT_SIZE);
+        this.ttMove = new Int32Array(TT_SIZE);
+        this.ttScore = new Int16Array(TT_SIZE);
+        this.ttDepth = new Int8Array(TT_SIZE);
+        this.ttFlag = new Uint8Array(TT_SIZE);
+        this.ttGen = new Uint8Array(TT_SIZE);
+      }
+      this.generation = 1;
+
+      this.killers1 = new Int32Array(MAX_PLY + 4);
+      this.killers2 = new Int32Array(MAX_PLY + 4);
+      this.history = new Int32Array(2 * 88 * 81);
+      this.counterMove = new Int32Array(88 * 81);
+      this.prevMove = new Int32Array(MAX_PLY + 4);
+
+      this.pvTable = new Int32Array(MAX_PLY * MAX_PLY);
+      this.pvLen = new Int8Array(MAX_PLY);
+
+      this.nodes = 0;
+      this.qNodes = 0;
+      this.stopTime = 0;
+      this.aborted = false;
+      this.book = null;
+
+      this.reset();
+    }
+
+    ensureTT() {
+      if (this.hasTT) return;
+      this.hasTT = true;
+      this.ttKeyHi = new Uint32Array(TT_SIZE);
+      this.ttKeyLo = new Uint32Array(TT_SIZE);
+      this.ttMove = new Int32Array(TT_SIZE);
+      this.ttScore = new Int16Array(TT_SIZE);
+      this.ttDepth = new Int8Array(TT_SIZE);
+      this.ttFlag = new Uint8Array(TT_SIZE);
+      this.ttGen = new Uint8Array(TT_SIZE);
+    }
+
+    reset() {
+      this.board.fill(EMPTY);
+      this.hands.fill(0);
+      this.turn = SENTE;
+      this.ply = 0;
+      this.gamePly = 0;
+
+      const back = [KY, KE, GI, KI, OU, KI, GI, KE, KY];
+      for (let c = 0; c < 9; c++) {
+        this.board[c] = back[c] | GOTE_BIT;
+        this.board[72 + c] = back[c];
+      }
+      this.board[10] = HI | GOTE_BIT;
+      this.board[16] = KA | GOTE_BIT;
+      this.board[64] = KA;
+      this.board[70] = HI;
+      for (let c = 0; c < 9; c++) {
+        this.board[18 + c] = FU | GOTE_BIT;
+        this.board[54 + c] = FU;
+      }
+
+      this.recomputeState();
+      this.histHi[0] = this.hashHi;
+      this.histLo[0] = this.hashLo;
+      this.histCheck[0] = 0;
+    }
+
+    recomputeState() {
+      let hi = 0, lo = 0, mat = 0;
+      this.kingSq[0] = -1; this.kingSq[1] = -1;
+      for (let sq = 0; sq < 81; sq++) {
+        const p = this.board[sq];
+        if (p !== EMPTY) {
+          const pt = p & 15, s = p >> 4;
+          const zIdx = sq * 32 + p;
+          hi = (hi ^ ZOB_BOARD_HI[zIdx]) >>> 0;
+          lo = (lo ^ ZOB_BOARD_LO[zIdx]) >>> 0;
+          if (pt === OU) this.kingSq[s] = sq;
+          if (s === SENTE) mat += VAL_BOARD[pt] + PST_SENTE[pt][sq];
+          else mat -= VAL_BOARD[pt] + PST_GOTE[pt][sq];
+        }
+      }
+      for (let s = 0; s < 2; s++) {
+        for (let pt = 1; pt <= 7; pt++) {
+          const cnt = this.hands[s * 8 + pt];
+          if (cnt > 0) {
+            const hIdx = (s * 8 + pt) * 19 + cnt;
+            hi = (hi ^ ZOB_HAND_HI[hIdx]) >>> 0;
+            lo = (lo ^ ZOB_HAND_LO[hIdx]) >>> 0;
+            if (s === SENTE) mat += VAL_HAND[pt] * cnt;
+            else mat -= VAL_HAND[pt] * cnt;
+          }
+        }
+      }
+      if (this.turn === GOTE) {
+        hi = (hi ^ ZOB_SIDE_HI) >>> 0;
+        lo = (lo ^ ZOB_SIDE_LO) >>> 0;
+      }
+      this.hashHi = hi; this.hashLo = lo; this.matScore = mat;
+    }
+
+    isAttacked(sq, bySide) {
+      const board = this.board;
+      const sideBit = bySide << 4;
+      const adjMask = ADJ_MASK[bySide];
+      const rayMask = RAY_MASK[bySide];
+
+      const kSrc = KNIGHT_SRC[bySide][sq];
+      const targetKe = KE | sideBit;
+      for (let i = 0; i < kSrc.length; i++) {
+        if (board[kSrc[i]] === targetKe) return true;
+      }
+
+      const rayBase = sq * 8;
+      for (let d = 0; d < 8; d++) {
+        const len = RAY_LEN[rayBase + d];
+        if (len === 0) continue;
+        const step = DSQ8[d];
+        let cur = sq + step;
+        let p = board[cur];
+        if (p !== EMPTY) {
+          if ((p & 16) === sideBit && (adjMask[d] & (1 << (p & 15)))) return true;
+          continue;
+        }
+        if (len > 1) {
+          const rm = rayMask[d];
+          for (let k = 1; k < len; k++) {
+            cur += step;
+            p = board[cur];
+            if (p !== EMPTY) {
+              if ((p & 16) === sideBit && (rm & (1 << (p & 15)))) return true;
+              break;
+            }
+          }
+        }
+      }
+      return false;
+    }
+
+    countAttackers(sq, bySide) {
+      const board = this.board;
+      const sideBit = bySide << 4;
+      const adjMask = ADJ_MASK[bySide];
+      const rayMask = RAY_MASK[bySide];
+      let count = 0;
+
+      const kSrc = KNIGHT_SRC[bySide][sq];
+      const targetKe = KE | sideBit;
+      for (let i = 0; i < kSrc.length; i++) {
+        if (board[kSrc[i]] === targetKe) count++;
+      }
+
+      const rayBase = sq * 8;
+      for (let d = 0; d < 8; d++) {
+        const len = RAY_LEN[rayBase + d];
+        if (len === 0) continue;
+        const step = DSQ8[d];
+        let cur = sq + step;
+        let p = board[cur];
+        if (p !== EMPTY) {
+          if ((p & 16) === sideBit && (adjMask[d] & (1 << (p & 15)))) count++;
+          continue;
+        }
+        if (len > 1) {
+          const rm = rayMask[d];
+          for (let k = 1; k < len; k++) {
+            cur += step;
+            p = board[cur];
+            if (p !== EMPTY) {
+              if ((p & 16) === sideBit && (rm & (1 << (p & 15)))) count++;
+              break;
+            }
+          }
+        }
+      }
+      return count;
+    }
+
+    inCheck(side) {
+      const ksq = this.kingSq[side];
+      if (ksq < 0) return false;
+      return this.isAttacked(ksq, side ^ 1);
+    }
+
+    makeMove(move) {
+      const ply = this.ply;
+      const side = this.turn;
+      const opp = side ^ 1;
+      const board = this.board;
+      const hands = this.hands;
+
+      const to = move & 0x7F;
+      const from = (move >> 7) & 0x7F;
+      const prom = (move >> 14) & 1;
+      const pt = (move >> 15) & 0xF;
+
+      this.uHashHi[ply] = this.hashHi;
+      this.uHashLo[ply] = this.hashLo;
+      this.uMat[ply] = this.matScore;
+      this.uKing[ply] = this.kingSq[side];
+
+      let hi = (this.hashHi ^ ZOB_SIDE_HI) >>> 0;
+      let lo = (this.hashLo ^ ZOB_SIDE_LO) >>> 0;
+      let mat = this.matScore;
+      const sign = side === SENTE ? 1 : -1;
+      const pstOwn = side === SENTE ? PST_SENTE : PST_GOTE;
+      const pstOpp = side === SENTE ? PST_GOTE : PST_SENTE;
+      const sideBit = side << 4;
+
+      if (from >= DROP_OFFSET) {
+        this.uCap[ply] = EMPTY;
+        const hSlot = side * 8 + pt;
+        const oldCnt = hands[hSlot], newCnt = oldCnt - 1;
+        hands[hSlot] = newCnt;
+        hi = (hi ^ ZOB_HAND_HI[hSlot * 19 + oldCnt]) >>> 0;
+        lo = (lo ^ ZOB_HAND_LO[hSlot * 19 + oldCnt]) >>> 0;
+        if (newCnt > 0) {
+          hi = (hi ^ ZOB_HAND_HI[hSlot * 19 + newCnt]) >>> 0;
+          lo = (lo ^ ZOB_HAND_LO[hSlot * 19 + newCnt]) >>> 0;
+        }
+        const piece = pt | sideBit;
+        board[to] = piece;
+        hi = (hi ^ ZOB_BOARD_HI[to * 32 + piece]) >>> 0;
+        lo = (lo ^ ZOB_BOARD_LO[to * 32 + piece]) >>> 0;
+        mat += sign * (VAL_BOARD[pt] + pstOwn[pt][to] - VAL_HAND[pt]);
+      } else {
+        const movingPiece = board[from];
+        const capPiece = board[to];
+        this.uCap[ply] = capPiece;
+        board[from] = EMPTY;
+        hi = (hi ^ ZOB_BOARD_HI[from * 32 + movingPiece]) >>> 0;
+        lo = (lo ^ ZOB_BOARD_LO[from * 32 + movingPiece]) >>> 0;
+        mat -= sign * (VAL_BOARD[pt] + pstOwn[pt][from]);
+
+        if (capPiece !== EMPTY) {
+          const capPt = capPiece & 15;
+          hi = (hi ^ ZOB_BOARD_HI[to * 32 + capPiece]) >>> 0;
+          lo = (lo ^ ZOB_BOARD_LO[to * 32 + capPiece]) >>> 0;
+          mat += sign * (VAL_BOARD[capPt] + pstOpp[capPt][to]);
+          if (capPt !== OU) {
+            const rawCap = capPt & 7;
+            const hSlot = side * 8 + rawCap;
+            const oldCnt = hands[hSlot], newCnt = oldCnt + 1;
+            hands[hSlot] = newCnt;
+            if (oldCnt > 0) {
+              hi = (hi ^ ZOB_HAND_HI[hSlot * 19 + oldCnt]) >>> 0;
+              lo = (lo ^ ZOB_HAND_LO[hSlot * 19 + oldCnt]) >>> 0;
+            }
+            hi = (hi ^ ZOB_HAND_HI[hSlot * 19 + newCnt]) >>> 0;
+            lo = (lo ^ ZOB_HAND_LO[hSlot * 19 + newCnt]) >>> 0;
+            mat += sign * VAL_HAND[rawCap];
+          }
+        }
+        const newPt = prom ? (pt | PROM) : pt;
+        const newPiece = newPt | sideBit;
+        board[to] = newPiece;
+        hi = (hi ^ ZOB_BOARD_HI[to * 32 + newPiece]) >>> 0;
+        lo = (lo ^ ZOB_BOARD_LO[to * 32 + newPiece]) >>> 0;
+        mat += sign * (VAL_BOARD[newPt] + pstOwn[newPt][to]);
+        if (pt === OU) this.kingSq[side] = to;
+      }
+
+      this.hashHi = hi; this.hashLo = lo; this.matScore = mat;
+      this.turn = opp; this.ply = ply + 1;
+    }
+
+    unmakeMove(move) {
+      const ply = this.ply - 1;
+      const side = this.turn ^ 1;
+      const board = this.board;
+      const hands = this.hands;
+      const to = move & 0x7F;
+      const from = (move >> 7) & 0x7F;
+      const pt = (move >> 15) & 0xF;
+
+      if (from >= DROP_OFFSET) {
+        board[to] = EMPTY;
+        hands[side * 8 + pt]++;
+      } else {
+        const capPiece = this.uCap[ply];
+        board[from] = pt | (side << 4);
+        board[to] = capPiece;
+        if (capPiece !== EMPTY) {
+          const capPt = capPiece & 15;
+          if (capPt !== OU) hands[side * 8 + (capPt & 7)]--;
+        }
+        this.kingSq[side] = this.uKing[ply];
+      }
+
+      this.hashHi = this.uHashHi[ply];
+      this.hashLo = this.uHashLo[ply];
+      this.matScore = this.uMat[ply];
+      this.turn = side;
+      this.ply = ply;
+    }
+
+    makeNullMove() {
+      const ply = this.ply;
+      this.uHashHi[ply] = this.hashHi;
+      this.uHashLo[ply] = this.hashLo;
+      this.hashHi = (this.hashHi ^ ZOB_SIDE_HI) >>> 0;
+      this.hashLo = (this.hashLo ^ ZOB_SIDE_LO) >>> 0;
+      this.turn ^= 1;
+      this.ply = ply + 1;
+    }
+
+    unmakeNullMove() {
+      const ply = this.ply - 1;
+      this.hashHi = this.uHashHi[ply];
+      this.hashLo = this.uHashLo[ply];
+      this.turn ^= 1;
+      this.ply = ply;
+    }
+
+    playMove(move) {
+      this.ply = 0;
+      this.makeMove(move);
+      this.ply = 0;
+      this.gamePly++;
+      if (this.gamePly < 1024) {
+        this.histHi[this.gamePly] = this.hashHi;
+        this.histLo[this.gamePly] = this.hashLo;
+        this.histCheck[this.gamePly] = this.inCheck(this.turn) ? 1 : 0;
+      }
+    }
+
+    isUchifuzume(to, side) {
+      const opp = side ^ 1;
+      const oppKing = this.kingSq[opp];
+      const board = this.board;
+      const sideBit = side << 4;
+      const oppBit = opp << 4;
+
+      board[to] = FU | sideBit;
+      let hasEscape = false;
+
+      const kTargets = STEP_TARGETS[(opp * 16 + OU) * 81 + oppKing];
+      board[oppKing] = EMPTY;
+      for (let i = 0; i < kTargets.length; i++) {
+        const dest = kTargets[i];
+        const p = board[dest];
+        if (p !== EMPTY && (p & 16) === oppBit) continue;
+        if (!this.isAttacked(dest, side)) { hasEscape = true; break; }
+      }
+      board[oppKing] = OU | oppBit;
+      if (hasEscape) { board[to] = EMPTY; return false; }
+
+      const adjMask = ADJ_MASK[opp], rayMask = RAY_MASK[opp];
+      const kSrc = KNIGHT_SRC[opp][to];
+      for (let i = 0; i < kSrc.length; i++) {
+        const src = kSrc[i];
+        if (board[src] === (KE | oppBit)) {
+          board[src] = EMPTY; board[to] = KE | oppBit;
+          const ok = !this.isAttacked(oppKing, side);
+          board[src] = KE | oppBit; board[to] = FU | sideBit;
+          if (ok) { board[to] = EMPTY; return false; }
+        }
+      }
+
+      const rayBase = to * 8;
+      for (let d = 0; d < 8; d++) {
+        const len = RAY_LEN[rayBase + d];
+        if (len === 0) continue;
+        const step = DSQ8[d];
+        let cur = to + step;
+        let p = board[cur];
+        if (p !== EMPTY) {
+          const pt = p & 15;
+          if ((p & 16) === oppBit && pt !== OU && (adjMask[d] & (1 << pt))) {
+            board[cur] = EMPTY; board[to] = p;
+            const ok = !this.isAttacked(oppKing, side);
+            board[cur] = p; board[to] = FU | sideBit;
+            if (ok) { board[to] = EMPTY; return false; }
+          }
+          continue;
+        }
+        if (len > 1) {
+          const rm = rayMask[d];
+          for (let k = 1; k < len; k++) {
+            cur += step;
+            p = board[cur];
+            if (p !== EMPTY) {
+              const pt = p & 15;
+              if ((p & 16) === oppBit && (rm & (1 << pt))) {
+                board[cur] = EMPTY; board[to] = p;
+                const ok = !this.isAttacked(oppKing, side);
+                board[cur] = p; board[to] = FU | sideBit;
+                if (ok) { board[to] = EMPTY; return false; }
+              }
+              break;
+            }
+          }
+        }
+      }
+
+      board[to] = EMPTY;
+      return true;
+    }
+
+    generateMoves(startIdx, capturesOnly) {
+      const board = this.board;
+      const hands = this.hands;
+      const side = this.turn;
+      const sideBit = side << 4;
+      const buf = this.moveBuf;
+      let idx = startIdx;
+
+      const promZoneMin = side === SENTE ? 0 : 6;
+      const promZoneMax = side === SENTE ? 2 : 8;
+      const lastRank = side === SENTE ? 0 : 8;
+      const secondLastRank = side === SENTE ? 1 : 7;
+
+      let pawnFileMask = 0;
+
+      for (let sq = 0; sq < 81; sq++) {
+        const p = board[sq];
+        if (p === EMPTY || (p & 16) !== sideBit) continue;
+        const pt = p & 15;
+        if (pt === FU) pawnFileMask |= (1 << SQ_C[sq]);
+
+        const fromR = SQ_R[sq];
+        const fromInZone = (fromR >= promZoneMin && fromR <= promZoneMax);
+        const canPromPiece = (pt <= 7 && pt !== KI);
+
+        const steps = STEP_TARGETS[(side * 16 + pt) * 81 + sq];
+        if (steps) {
+          for (let i = 0; i < steps.length; i++) {
+            const to = steps[i];
+            const tp = board[to];
+            if (tp !== EMPTY && (tp & 16) === sideBit) continue;
+            const cap = tp !== EMPTY ? (tp & 15) : 0;
+            const toR = SQ_R[to];
+            const inZone = fromInZone || (toR >= promZoneMin && toR <= promZoneMax);
+
+            if (canPromPiece && inZone) {
+              if (!capturesOnly || cap !== 0 || pt === FU || pt === KA || pt === HI) {
+                buf[idx++] = encodeMove(sq, to, 1, pt, cap);
+              }
+              const mustProm =
+                ((pt === FU || pt === KY) && toR === lastRank) ||
+                (pt === KE && (toR === lastRank || toR === secondLastRank));
+              if (!mustProm && (!capturesOnly || cap !== 0)) {
+                buf[idx++] = encodeMove(sq, to, 0, pt, cap);
+              }
+            } else if (!capturesOnly || cap !== 0) {
+              buf[idx++] = encodeMove(sq, to, 0, pt, cap);
+            }
+          }
+        }
+
+        const sDirs = SLIDER_DIRS[side][pt];
+        if (sDirs) {
+          const rayBase = sq * 8;
+          for (let di = 0; di < sDirs.length; di++) {
+            const d = sDirs[di];
+            const len = RAY_LEN[rayBase + d];
+            const step = DSQ8[d];
+            let to = sq;
+            for (let k = 0; k < len; k++) {
+              to += step;
+              const tp = board[to];
+              if (tp !== EMPTY && (tp & 16) === sideBit) break;
+              const cap = tp !== EMPTY ? (tp & 15) : 0;
+              const toR = SQ_R[to];
+              const inZone = fromInZone || (toR >= promZoneMin && toR <= promZoneMax);
+
+              if (canPromPiece && inZone) {
+                if (!capturesOnly || cap !== 0 || pt === KA || pt === HI) {
+                  buf[idx++] = encodeMove(sq, to, 1, pt, cap);
+                }
+                const mustProm = (pt === KY && toR === lastRank);
+                if (!mustProm && (!capturesOnly || cap !== 0)) {
+                  buf[idx++] = encodeMove(sq, to, 0, pt, cap);
+                }
+              } else if (!capturesOnly || cap !== 0) {
+                buf[idx++] = encodeMove(sq, to, 0, pt, cap);
+              }
+              if (tp !== EMPTY) break;
+            }
+          }
+        }
+      }
+
+      if (capturesOnly) return idx;
+
+      const hBase = side * 8;
+      const oppKing = this.kingSq[side ^ 1];
+      const fuCheckSq = oppKing >= 0 ? oppKing + (side === SENTE ? 9 : -9) : -1;
+
+      for (let pt = 1; pt <= 7; pt++) {
+        if (hands[hBase + pt] === 0) continue;
+        const from = DROP_OFFSET + pt;
+        let minR = 0, maxR = 8;
+        if (pt === FU || pt === KY) { if (side === SENTE) minR = 1; else maxR = 7; }
+        else if (pt === KE) { if (side === SENTE) minR = 2; else maxR = 6; }
+
+        const startSq = minR * 9, endSq = (maxR + 1) * 9;
+        if (pt === FU) {
+          for (let sq = startSq; sq < endSq; sq++) {
+            if (board[sq] !== EMPTY) continue;
+            if (pawnFileMask & (1 << SQ_C[sq])) continue;
+            if (sq === fuCheckSq && this.isUchifuzume(sq, side)) continue;
+            buf[idx++] = encodeMove(from, sq, 0, FU, 0);
+          }
+        } else {
+          for (let sq = startSq; sq < endSq; sq++) {
+            if (board[sq] !== EMPTY) continue;
+            buf[idx++] = encodeMove(from, sq, 0, pt, 0);
+          }
+        }
+      }
+      return idx;
+    }
+
+    getLegalMoves() {
+      const end = this.generateMoves(0, false);
+      const legal = [];
+      const side = this.turn;
+      for (let i = 0; i < end; i++) {
+        const m = this.moveBuf[i];
+        this.makeMove(m);
+        if (!this.inCheck(side)) legal.push(m);
+        this.unmakeMove(m);
+      }
+      return legal;
+    }
+
+    evaluate() {
+      const board = this.board;
+      const hands = this.hands;
+      let score = this.matScore;
+
+      const sKing = this.kingSq[SENTE];
+      const gKing = this.kingSq[GOTE];
+      if (sKing < 0) return this.turn === SENTE ? -MATE_SCORE : MATE_SCORE;
+      if (gKing < 0) return this.turn === GOTE ? -MATE_SCORE : MATE_SCORE;
+
+      let handPieces = 0;
+      for (let i = 1; i <= 7; i++) handPieces += hands[i] + hands[8 + i];
+      if (hands[FU] === 0) score -= 28;
+      if (hands[8 + FU] === 0) score += 28;
+      const phase = Math.min(256, handPieces * 14);
+
+      score += this.evalKingSafety(SENTE, sKing, gKing, phase);
+      score -= this.evalKingSafety(GOTE, gKing, sKing, phase);
+
+      const sKR = SQ_R[sKing], sKC = SQ_C[sKing];
+      const gKR = SQ_R[gKing], gKC = SQ_C[gKing];
+
+      if (this.gamePly >= 8 || phase >= 14) {
+        if (sKing === 76) score -= 34;
+        if (gKing === 4) score += 34;
+      }
+
+      for (let sq = 0; sq < 81; sq++) {
+        const p = board[sq];
+        if (p === EMPTY) continue;
+        const pt = p & 15;
+        if (pt === OU) continue;
+        const s = p >> 4;
+        const r = SQ_R[sq], c = SQ_C[sq];
+
+        if (pt === FU) {
+          if (s === SENTE) {
+            if (r <= 3 && Math.abs(c - gKC) <= 2) score += (r === 2 ? 30 : 20);
+          } else {
+            if (r >= 5 && Math.abs(c - sKC) <= 2) score -= (r === 6 ? 30 : 20);
+          }
+          continue;
+        }
+
+        let bonus = 0;
+        const ownK = s === SENTE ? sKing : gKing;
+        const oppK = s === SENTE ? gKing : sKing;
+        const distOwnK = CHEB_DIST[sq * 81 + ownK];
+        const distOppK = CHEB_DIST[sq * 81 + oppK];
+
+        if (pt === KI || pt === GI) {
+          if (distOwnK === 1) {
+            bonus += 34;
+            if (this.isAttacked(sq, s)) bonus += 14;
+          } else if (distOwnK === 2) {
+            bonus += 15;
+            if (this.isAttacked(sq, s)) bonus += 8;
+          }
+          if (distOppK <= 2) bonus += 28 + (phase >> 4);
+          else if (distOppK === 3) bonus += 10;
+        } else if (pt === TO || pt === NY || pt === NK || pt === NG) {
+          if (distOppK === 1) bonus += 68 + (phase >> 2);
+          else if (distOppK === 2) bonus += 44 + (phase >> 3);
+          else if (distOppK === 3) bonus += 20;
+        } else if (pt === RY) {
+          bonus += this.sliderMobility(sq, 0, 2, 4, 6) * 5;
+          if (distOppK <= 2) bonus += 58 + (phase >> 2);
+          else if (distOppK === 3) bonus += 28;
+          const oppKR = s === SENTE ? gKR : sKR;
+          const oppKC = s === SENTE ? gKC : sKC;
+          if (r === oppKR || c === oppKC) bonus += 22;
+        } else if (pt === UM) {
+          bonus += this.sliderMobility(sq, 1, 3, 5, 7) * 5;
+          if (distOwnK <= 2) bonus += 38;
+          if (distOppK <= 2) bonus += 50 + (phase >> 2);
+          else if (distOppK === 3) bonus += 22;
+        } else if (pt === HI) {
+          const mob = this.sliderMobility(sq, 0, 2, 4, 6);
+          bonus += mob * 5;
+          if (mob <= 2) bonus -= 35;
+          const oppKC = s === SENTE ? gKC : sKC;
+          if (Math.abs(c - oppKC) <= 1) bonus += 14;
+        } else if (pt === KA) {
+          const mob = this.sliderMobility(sq, 1, 3, 5, 7);
+          bonus += mob * 4;
+          if (mob <= 2) bonus -= 28;
+        } else if (pt === KE) {
+          const targetR = s === SENTE ? r - 2 : r + 2;
+          const oppKR = s === SENTE ? gKR : sKR;
+          const oppKC = s === SENTE ? gKC : sKC;
+          if (Math.abs(targetR - oppKR) <= 1 && Math.abs(c - oppKC) <= 2) bonus += 26;
+        }
+
+        if (s === SENTE) score += bonus;
+        else score -= bonus;
+      }
+
+      score += (this.turn === SENTE ? 22 : -22);
+      return this.turn === SENTE ? score : -score;
+    }
+
+    sliderMobility(sq, d0, d1, d2, d3) {
+      const board = this.board;
+      const rayBase = sq * 8;
+      let mob = 0;
+      const dirs = [d0, d1, d2, d3];
+      for (let i = 0; i < 4; i++) {
+        const d = dirs[i], len = RAY_LEN[rayBase + d], step = DSQ8[d];
+        let cur = sq;
+        for (let k = 0; k < len; k++) {
+          cur += step;
+          if (board[cur] !== EMPTY) { mob++; break; }
+          mob++;
+        }
+      }
+      return mob;
+    }
+
+    evalKingSafety(side, kSq, oppKSq, phase) {
+      const board = this.board;
+      const hands = this.hands;
+      const opp = side ^ 1;
+      const sideBit = side << 4;
+      const kr = SQ_R[kSq], kc = SQ_C[kSq];
+      const fwd = side === SENTE ? -1 : 1;
+
+      let safety = 0;
+      const r1 = kr + fwd, r2 = kr + fwd * 2;
+      let shieldCount = 0;
+      for (let dc = -1; dc <= 1; dc++) {
+        const nc = kc + dc;
+        if (nc < 0 || nc > 8) { shieldCount++; continue; }
+        if (r1 >= 0 && r1 < 9) {
+          const p1 = board[r1 * 9 + nc];
+          if (p1 !== EMPTY && (p1 & 16) === sideBit) {
+            const pt1 = p1 & 15;
+            if (pt1 === FU) { safety += 16; shieldCount++; }
+            else if (pt1 === KI || pt1 === GI) { safety += 26; shieldCount++; }
+          }
+        }
+        if (r2 >= 0 && r2 < 9) {
+          if (board[r2 * 9 + nc] === (FU | sideBit)) { safety += 10; shieldCount++; }
+        }
+      }
+      if (shieldCount === 0) safety -= 44;
+
+      const oppHandBase = opp * 8;
+      const oppHasMatingPiece = (hands[oppHandBase + KI] + hands[oppHandBase + GI] + hands[oppHandBase + HI] + hands[oppHandBase + KA]) > 0;
+      const oppAttackStock =
+        hands[oppHandBase + KI] * 3 + hands[oppHandBase + GI] * 2 +
+        hands[oppHandBase + HI] * 4 + hands[oppHandBase + KA] * 3 +
+        hands[oppHandBase + KE] * 2 + hands[oppHandBase + KY] +
+        (hands[oppHandBase + FU] > 0 ? 1 : 0);
+
+      let attackPressure = 0, undefendedAttacked = 0, escapeSquares = 0;
+      for (let d = 0; d < 8; d++) {
+        const nr = kr + DR8[d], nc = kc + DC8[d];
+        if (nr < 0 || nr > 8 || nc < 0 || nc > 8) continue;
+        const nSq = nr * 9 + nc;
+        const p = board[nSq];
+        const atk = this.countAttackers(nSq, opp);
+        if (atk > 0) {
+          const def = this.countAttackers(nSq, side);
+          if (def <= 1) {
+            attackPressure += atk * 26 + (p === EMPTY && oppHasMatingPiece ? 22 : 0);
+            undefendedAttacked++;
+          } else {
+            attackPressure += atk * 11;
+          }
+        } else if (p === EMPTY || (p & 16) !== sideBit) {
+          escapeSquares++;
+        }
+      }
+
+      if (r2 >= 0 && r2 < 9 && this.isAttacked(r2 * 9 + kc, opp)) attackPressure += 15;
+
+      if (attackPressure > 0) {
+        let danger = attackPressure + ((attackPressure * attackPressure) >> 7);
+        danger = (danger * (16 + Math.min(18, oppAttackStock))) >> 4;
+        if (escapeSquares <= 1) danger = (danger * 5) >> 2;
+        if (undefendedAttacked >= 2) danger += undefendedAttacked * 30;
+        safety -= Math.min(700, danger);
+      }
+
+      if (phase > 80 && escapeSquares >= 3) safety += 14;
+      return safety;
+    }
+
+    seeEstimate(move) {
+      const cap = moveCap(move), pt = movePt(move), prom = moveProm(move);
+      let gain = cap ? VAL_SEE[cap] : 0;
+      if (prom) gain += VAL_SEE[pt | PROM] - VAL_SEE[pt];
+      if (this.isAttacked(moveTo(move), this.turn ^ 1)) {
+        gain -= VAL_SEE[prom ? (pt | PROM) : pt];
+      }
+      return gain;
+    }
+
+    checkRepetition(strictFourfold) {
+      const hi = this.hashHi, lo = this.hashLo;
+      const curIdx = this.gamePly + this.ply;
+      let count = 0;
+      let ownAllCheck = true, oppAllCheck = true;
+
+      for (let i = curIdx - 2; i >= 0; i -= 2) {
+        if (this.histCheck[i + 1] === 0) oppAllCheck = false;
+        if (this.histCheck[i] === 0) ownAllCheck = false;
+        if (this.histHi[i] === hi && this.histLo[i] === lo) {
+          count++;
+          const threshold = strictFourfold ? 3 : (i >= this.gamePly ? 1 : 3);
+          if (count >= threshold) {
+            if (ownAllCheck && this.histCheck[curIdx]) return 2;
+            if (oppAllCheck) return -2;
+            return 1;
+          }
+        }
+      }
+      return 0;
+    }
+
+    findMateAtRoot(maxPlies, nodeLimit) {
+      this.mateNodes = 0;
+      this.mateNodeLimit = nodeLimit || 85000;
+      for (let d = 1; d <= maxPlies; d += 2) {
+        const move = this.mateOr(0, d);
+        if (move !== 0) return { move, plies: d };
+        if (this.mateNodes >= this.mateNodeLimit) break;
+      }
+      return null;
+    }
+
+    mateOr(ply, rem) {
+      if (++this.mateNodes >= this.mateNodeLimit) return 0;
+      const side = this.turn, opp = side ^ 1;
+      const startIdx = ply * 600;
+      const endIdx = this.generateMoves(startIdx, false);
+      const buf = this.moveBuf;
+      const oppKing = this.kingSq[opp];
+
+      const checks = [];
+      for (let i = startIdx; i < endIdx; i++) {
+        const m = buf[i];
+        const to = moveTo(m);
+        const dist = CHEB_DIST[to * 81 + oppKing];
+        const pt = movePt(m);
+        const isSlider = (pt === KY || pt === KA || pt === HI || pt === UM || pt === RY);
+        if (!isSlider && dist > 2 && !(pt === KE && dist <= 3)) {
+          const from = moveFrom(m);
+          if (from >= DROP_OFFSET) continue;
+          const fr = SQ_R[from], fc = SQ_C[from];
+          const kr = SQ_R[oppKing], kc = SQ_C[oppKing];
+          if (fr !== kr && fc !== kc && Math.abs(fr - kr) !== Math.abs(fc - kc)) continue;
+        }
+        this.makeMove(m);
+        if (!this.inCheck(side) && this.inCheck(opp)) {
+          if (rem === 1) {
+            if (!this.hasAnyLegalMove(ply + 1)) {
+              this.unmakeMove(m);
+              return m;
+            }
+          } else {
+            checks.push(m);
+          }
+        }
+        this.unmakeMove(m);
+      }
+
+      if (rem <= 1) return 0;
+      checks.sort((a, b) => {
+        const sa = (moveCap(a) ? 200 : 0) + (moveProm(a) ? 100 : 0) - CHEB_DIST[moveTo(a) * 81 + oppKing] * 30;
+        const sb = (moveCap(b) ? 200 : 0) + (moveProm(b) ? 100 : 0) - CHEB_DIST[moveTo(b) * 81 + oppKing] * 30;
+        return sb - sa;
+      });
+
+      for (let i = 0; i < checks.length; i++) {
+        const m = checks[i];
+        this.makeMove(m);
+        const mated = this.mateAnd(ply + 1, rem - 1);
+        this.unmakeMove(m);
+        if (mated) return m;
+        if (this.mateNodes >= this.mateNodeLimit) return 0;
+      }
+      return 0;
+    }
+
+    mateAnd(ply, rem) {
+      if (++this.mateNodes >= this.mateNodeLimit) return false;
+      const side = this.turn;
+      const startIdx = ply * 600;
+      const endIdx = this.generateMoves(startIdx, false);
+      const buf = this.moveBuf;
+
+      for (let i = startIdx; i < endIdx; i++) {
+        const m = buf[i];
+        this.makeMove(m);
+        if (!this.inCheck(side)) {
+          if (rem <= 1) { this.unmakeMove(m); return false; }
+          const reply = this.mateOr(ply + 1, rem - 1);
+          this.unmakeMove(m);
+          if (reply === 0) return false;
+          if (this.mateNodes >= this.mateNodeLimit) return false;
+        } else {
+          this.unmakeMove(m);
+        }
+      }
+      return true;
+    }
+
+    hasAnyLegalMove(ply) {
+      const side = this.turn;
+      const startIdx = ply * 600;
+      const endIdx = this.generateMoves(startIdx, false);
+      const buf = this.moveBuf;
+      for (let i = startIdx; i < endIdx; i++) {
+        const m = buf[i];
+        this.makeMove(m);
+        const ok = !this.inCheck(side);
+        this.unmakeMove(m);
+        if (ok) return true;
+      }
+      return false;
+    }
+
+    qsearch(alpha, beta, ply, qply) {
+      this.nodes++; this.qNodes++;
+      if ((this.nodes & 2047) === 0 && performance.now() >= this.stopTime) {
+        this.aborted = true;
+        return 0;
+      }
+      if (ply >= MAX_PLY - 1) return this.evaluate();
+
+      const side = this.turn;
+      const inChk = this.inCheck(side);
+      let standPat = -INF;
+      if (!inChk) {
+        standPat = this.evaluate();
+        if (standPat >= beta) return beta;
+        if (standPat > alpha) alpha = standPat;
+        if (qply >= 8) return standPat;
+      }
+
+      const startIdx = ply * 600;
+      const endIdx = this.generateMoves(startIdx, !inChk);
+      const buf = this.moveBuf, scores = this.scoreBuf;
+
+      for (let i = startIdx; i < endIdx; i++) {
+        const m = buf[i], cap = moveCap(m), pt = movePt(m), prom = moveProm(m);
+        let s = cap ? (VAL_SEE[cap] * 16 - VAL_SEE[pt]) : 0;
+        if (prom) s += (VAL_SEE[pt | PROM] - VAL_SEE[pt]) * 8;
+        scores[i] = s;
+      }
+
+      let legalMoves = 0;
+      for (let i = startIdx; i < endIdx; i++) {
+        let bestJ = i, bestS = scores[i];
+        for (let j = i + 1; j < endIdx; j++) {
+          if (scores[j] > bestS) { bestS = scores[j]; bestJ = j; }
+        }
+        if (bestJ !== i) {
+          const tm = buf[i]; buf[i] = buf[bestJ]; buf[bestJ] = tm;
+          const ts = scores[i]; scores[i] = scores[bestJ]; scores[bestJ] = ts;
+        }
+        const m = buf[i];
+        if (!inChk) {
+          const cap = moveCap(m), prom = moveProm(m), pt = movePt(m);
+          const gain = (cap ? VAL_SEE[cap] : 0) + (prom ? (VAL_SEE[pt | PROM] - VAL_SEE[pt]) : 0);
+          if (standPat + gain + 220 < alpha) continue;
+          if (cap && !prom && VAL_SEE[pt] > VAL_SEE[cap] + 150 && this.seeEstimate(m) < -120) continue;
+        }
+
+        this.makeMove(m);
+        if (this.inCheck(side)) { this.unmakeMove(m); continue; }
+        legalMoves++;
+        const score = -this.qsearch(-beta, -alpha, ply + 1, qply + 1);
+        this.unmakeMove(m);
+        if (this.aborted) return 0;
+        if (score >= beta) return beta;
+        if (score > alpha) alpha = score;
+      }
+
+      if (inChk && legalMoves === 0) return -MATE_SCORE + ply;
+      return alpha;
+    }
+
+    search(depth, alpha, beta, ply, allowNull) {
+      this.pvLen[ply] = ply;
+      if (ply > 0) {
+        if ((this.nodes & 2047) === 0 && performance.now() >= this.stopTime) {
+          this.aborted = true;
+          return 0;
+        }
+        const rep = this.checkRepetition(false);
+        if (rep !== 0) {
+          if (rep === 2) return MATE_SCORE - ply;
+          if (rep === -2) return -MATE_SCORE + ply;
+          return 0;
+        }
+        const mateAlpha = Math.max(alpha, -MATE_SCORE + ply);
+        const mateBeta = Math.min(beta, MATE_SCORE - ply - 1);
+        if (mateAlpha >= mateBeta) return mateAlpha;
+      }
+
+      if (ply >= MAX_PLY - 1) return this.evaluate();
+
+      const side = this.turn;
+      const inChk = this.inCheck(side);
+      const isPV = (beta - alpha) > 1;
+      if (inChk && ply < MAX_PLY - 4) depth++;
+      if (depth <= 0) return this.qsearch(alpha, beta, ply, 0);
+
+      this.nodes++;
+      const ttIdx = this.hashLo & TT_MASK;
+      let ttMove = 0;
+      if (this.hasTT && this.ttKeyHi[ttIdx] === this.hashHi && this.ttKeyLo[ttIdx] === this.hashLo && this.ttFlag[ttIdx] !== 0) {
+        ttMove = this.ttMove[ttIdx];
+        if (!isPV && this.ttDepth[ttIdx] >= depth) {
+          let ttScore = this.ttScore[ttIdx];
+          if (ttScore > MATE_SCORE - 200) ttScore -= ply;
+          else if (ttScore < -MATE_SCORE + 200) ttScore += ply;
+          const flag = this.ttFlag[ttIdx];
+          if (flag === TT_EXACT) return ttScore;
+          if (flag === TT_LOWER && ttScore >= beta) return ttScore;
+          if (flag === TT_UPPER && ttScore <= alpha) return ttScore;
+        }
+      }
+
+      const staticEval = inChk ? -INF : this.evaluate();
+
+      if (!isPV && !inChk && depth <= 3 && Math.abs(beta) < MATE_SCORE - 200) {
+        if (staticEval - 120 * depth >= beta) return staticEval;
+      }
+
+      let mateThreat = false;
+      if (allowNull && !isPV && !inChk && depth >= 3 && staticEval >= beta && Math.abs(beta) < MATE_SCORE - 200) {
+        const R = depth >= 6 ? 3 : 2;
+        this.makeNullMove();
+        const curHistIdx = this.gamePly + this.ply;
+        if (curHistIdx < 1024) {
+          this.histHi[curHistIdx] = this.hashHi;
+          this.histLo[curHistIdx] = this.hashLo;
+          this.histCheck[curHistIdx] = 0;
+        }
+        const nullScore = -this.search(depth - 1 - R, -beta, -beta + 1, ply + 1, false);
+        this.unmakeNullMove();
+        if (this.aborted) return 0;
+        if (nullScore >= beta) return nullScore >= MATE_SCORE - 200 ? beta : nullScore;
+        if (nullScore <= -MATE_SCORE + 200) mateThreat = true;
+      }
+
+      const startIdx = ply * 600;
+      const endIdx = this.generateMoves(startIdx, false);
+      const buf = this.moveBuf, scores = this.scoreBuf;
+      const k1 = this.killers1[ply], k2 = this.killers2[ply];
+      const pm = ply > 0 ? this.prevMove[ply - 1] : 0;
+      const cm = pm ? this.counterMove[moveFrom(pm) * 81 + moveTo(pm)] : 0;
+      const histBase = side * 88 * 81;
+      const oppKing = this.kingSq[side ^ 1];
+
+      for (let i = startIdx; i < endIdx; i++) {
+        const m = buf[i];
+        if (m === ttMove) {
+          scores[i] = 20000000;
+        } else {
+          const cap = moveCap(m), prom = moveProm(m), pt = movePt(m);
+          if (cap !== 0) {
+            const see = this.seeEstimate(m);
+            const mvv = VAL_SEE[cap] * 16 - VAL_SEE[pt] + (prom ? 300 : 0);
+            scores[i] = see >= 0 ? (10000000 + mvv) : (500000 + mvv);
+          } else if (prom) {
+            scores[i] = 9000000 + (VAL_SEE[pt | PROM] - VAL_SEE[pt]) * 10;
+          } else if (m === k1) {
+            scores[i] = 8000000;
+          } else if (m === k2) {
+            scores[i] = 7500000;
+          } else if (m === cm) {
+            scores[i] = 7000000;
+          } else {
+            const from = moveFrom(m), to = moveTo(m);
+            let h = this.history[histBase + from * 81 + to];
+            if (oppKing >= 0 && CHEB_DIST[to * 81 + oppKing] <= 2) h += 600;
+            scores[i] = h;
+          }
+        }
+      }
+
+      const origAlpha = alpha;
+      let bestScore = -INF, bestMove = 0, legalMoves = 0;
+      const canFutility = (!isPV && !inChk && !mateThreat && depth <= 2 && Math.abs(alpha) < MATE_SCORE - 200);
+      const futilityMargin = depth === 1 ? 260 : 480;
+
+      for (let i = startIdx; i < endIdx; i++) {
+        let bestJ = i, bestS = scores[i];
+        for (let j = i + 1; j < endIdx; j++) {
+          if (scores[j] > bestS) { bestS = scores[j]; bestJ = j; }
+        }
+        if (bestJ !== i) {
+          const tm = buf[i]; buf[i] = buf[bestJ]; buf[bestJ] = tm;
+          const ts = scores[i]; scores[i] = scores[bestJ]; scores[bestJ] = ts;
+        }
+
+        const m = buf[i];
+        const isQuiet = (moveCap(m) === 0 && moveProm(m) === 0);
+
+        this.makeMove(m);
+        if (this.inCheck(side)) { this.unmakeMove(m); continue; }
+        legalMoves++;
+
+        const givesChk = this.inCheck(side ^ 1);
+        const curHistIdx = this.gamePly + this.ply;
+        if (curHistIdx < 1024) {
+          this.histHi[curHistIdx] = this.hashHi;
+          this.histLo[curHistIdx] = this.hashLo;
+          this.histCheck[curHistIdx] = givesChk ? 1 : 0;
+        }
+        this.prevMove[ply] = m;
+
+        if (canFutility && legalMoves > 1 && isQuiet && !givesChk && staticEval + futilityMargin <= alpha) {
+          this.unmakeMove(m);
+          continue;
+        }
+
+        let score;
+        if (legalMoves === 1) {
+          score = -this.search(depth - 1, -beta, -alpha, ply + 1, true);
+        } else {
+          let reduction = 0;
+          if (depth >= 3 && legalMoves >= 4 && isQuiet && !inChk && !givesChk && !mateThreat && m !== k1 && m !== k2) {
+            reduction = LMR_TABLE[Math.min(63, depth) * 64 + Math.min(63, legalMoves)];
+            if (isPV) reduction = Math.max(0, reduction - 1);
+            if (scores[i] > 20000) reduction = Math.max(0, reduction - 1);
+            reduction = Math.min(reduction, depth - 2);
+          }
+          score = -this.search(depth - 1 - reduction, -alpha - 1, -alpha, ply + 1, true);
+          if (reduction > 0 && score > alpha && !this.aborted) {
+            score = -this.search(depth - 1, -alpha - 1, -alpha, ply + 1, true);
+          }
+          if (score > alpha && score < beta && !this.aborted) {
+            score = -this.search(depth - 1, -beta, -alpha, ply + 1, true);
+          }
+        }
+
+        this.unmakeMove(m);
+        if (this.aborted) return 0;
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestMove = m;
+          if (score > alpha) {
+            alpha = score;
+            this.pvTable[ply * MAX_PLY + ply] = m;
+            const childLen = this.pvLen[ply + 1];
+            for (let k = ply + 1; k < childLen; k++) {
+              this.pvTable[ply * MAX_PLY + k] = this.pvTable[(ply + 1) * MAX_PLY + k];
+            }
+            this.pvLen[ply] = childLen;
+
+            if (alpha >= beta) {
+              if (isQuiet) {
+                if (this.killers1[ply] !== m) {
+                  this.killers2[ply] = this.killers1[ply];
+                  this.killers1[ply] = m;
+                }
+                const hIdx = histBase + moveFrom(m) * 81 + moveTo(m);
+                this.history[hIdx] = Math.min(1000000, this.history[hIdx] + depth * depth * 16);
+                if (pm) this.counterMove[moveFrom(pm) * 81 + moveTo(pm)] = m;
+              }
+              break;
+            }
+          }
+        }
+      }
+
+      if (legalMoves === 0) return -MATE_SCORE + ply;
+
+      if (!this.aborted && this.hasTT) {
+        let storeScore = bestScore;
+        if (storeScore > MATE_SCORE - 200) storeScore += ply;
+        else if (storeScore < -MATE_SCORE + 200) storeScore -= ply;
+        let flag = TT_EXACT;
+        if (bestScore <= origAlpha) flag = TT_UPPER;
+        else if (bestScore >= beta) flag = TT_LOWER;
+
+        if (this.ttGen[ttIdx] !== this.generation || this.ttDepth[ttIdx] <= depth || flag === TT_EXACT) {
+          this.ttKeyHi[ttIdx] = this.hashHi;
+          this.ttKeyLo[ttIdx] = this.hashLo;
+          this.ttMove[ttIdx] = bestMove;
+          this.ttScore[ttIdx] = storeScore;
+          this.ttDepth[ttIdx] = depth;
+          this.ttFlag[ttIdx] = flag;
+          this.ttGen[ttIdx] = this.generation;
+        }
+      }
+
+      return bestScore;
+    }
+
+    think(options) {
+      this.ensureTT();
+      const opts = options || {};
+      const timeMs = opts.timeMs || 4000;
+      const maxDepth = opts.maxDepth || 20;
+      const useBook = opts.useBook !== false;
+      const randomness = opts.randomness || 0;
+      const onProgress = opts.onProgress || null;
+
+      this.ply = 0;
+      const legalMoves = this.getLegalMoves();
+      if (legalMoves.length === 0) {
+        return { move: 0, score: -MATE_SCORE, depth: 0, nodes: 0, nps: 0, pv: [], book: false, mateIn: 0 };
+      }
+      if (legalMoves.length === 1) {
+        return { move: legalMoves[0], score: this.evaluate(), depth: 1, nodes: 1, nps: 0, pv: [legalMoves[0]], book: false, mateIn: 0 };
+      }
+
+      if (useBook && this.gamePly < 36) {
+        const bookMove = this.probeBook(legalMoves);
+        if (bookMove) {
+          return { move: bookMove, score: 0, depth: 0, nodes: 0, nps: 0, pv: [bookMove], book: true, mateIn: 0 };
+        }
+      }
+
+      if (randomness === 0) {
+        const matePlies = timeMs >= 1500 ? 5 : 3;
+        const mateRes = this.findMateAtRoot(matePlies, timeMs >= 1500 ? 90000 : 25000);
+        if (mateRes) {
+          return {
+            move: mateRes.move,
+            score: MATE_SCORE - mateRes.plies,
+            depth: mateRes.plies,
+            nodes: this.mateNodes,
+            nps: 0,
+            pv: [mateRes.move],
+            book: false,
+            mateIn: mateRes.plies
+          };
+        }
+      }
+
+      this.generation = (this.generation + 1) & 255;
+      if (this.generation === 0) this.generation = 1;
+      this.killers1.fill(0);
+      this.killers2.fill(0);
+      for (let i = 0; i < this.history.length; i++) this.history[i] >>= 2;
+
+      const startTime = performance.now();
+      this.stopTime = startTime + timeMs;
+      this.aborted = false;
+      this.nodes = 0;
+      this.qNodes = 0;
+
+      let bestMove = legalMoves[0];
+      let bestScore = 0;
+      let bestPV = [bestMove];
+      let completedDepth = 0;
+
+      if (randomness > 0) {
+        const scored = [];
+        for (let i = 0; i < legalMoves.length; i++) {
+          const m = legalMoves[i];
+          this.makeMove(m);
+          const sc = -this.search(Math.max(1, maxDepth - 1), -INF, INF, 1, true);
+          this.unmakeMove(m);
+          scored.push({ move: m, score: sc + (Math.random() - 0.5) * randomness });
+        }
+        scored.sort((a, b) => b.score - a.score);
+        return { move: scored[0].move, score: Math.round(scored[0].score), depth: maxDepth, nodes: this.nodes, nps: 0, pv: [scored[0].move], book: false, mateIn: 0 };
+      }
+
+      for (let d = 1; d <= maxDepth; d++) {
+        let score;
+        if (d >= 4 && Math.abs(bestScore) < MATE_SCORE - 500) {
+          let delta = 65;
+          let alpha = bestScore - delta, beta = bestScore + delta;
+          while (true) {
+            score = this.search(d, alpha, beta, 0, true);
+            if (this.aborted) break;
+            if (score <= alpha) { alpha = Math.max(-INF, alpha - delta); delta *= 2; }
+            else if (score >= beta) { beta = Math.min(INF, beta + delta); delta *= 2; }
+            else break;
+          }
+        } else {
+          score = this.search(d, -INF, INF, 0, true);
+        }
+
+        if (this.aborted) break;
+
+        completedDepth = d;
+        bestScore = score;
+        const pvLen = this.pvLen[0];
+        if (pvLen > 0 && this.pvTable[0] !== 0) {
+          bestMove = this.pvTable[0];
+          bestPV = [];
+          for (let k = 0; k < pvLen; k++) bestPV.push(this.pvTable[k]);
+        }
+
+        const elapsed = Math.max(1, performance.now() - startTime);
+        if (onProgress) {
+          onProgress({
+            depth: d,
+            score: bestScore,
+            nodes: this.nodes,
+            nps: Math.round((this.nodes * 1000) / elapsed),
+            pv: bestPV.slice(),
+            elapsed: Math.round(elapsed)
+          });
+        }
+
+        if (Math.abs(bestScore) >= MATE_SCORE - 100) break;
+        if (d >= 4 && elapsed > timeMs * 0.58) break;
+      }
+
+      const elapsed = Math.max(1, performance.now() - startTime);
+      const mateIn = Math.abs(bestScore) >= MATE_SCORE - 100 ? (MATE_SCORE - Math.abs(bestScore)) : 0;
+      return {
+        move: bestMove,
+        score: bestScore,
+        depth: completedDepth,
+        nodes: this.nodes,
+        nps: Math.round((this.nodes * 1000) / elapsed),
+        pv: bestPV,
+        book: false,
+        mateIn
+      };
+    }
+
+    usiToMove(usi) {
+      const files = '987654321', ranks = 'abcdefghi';
+      const dropMap = { P: FU, L: KY, N: KE, S: GI, G: KI, B: KA, R: HI };
+      if (usi[1] === '*') {
+        const pt = dropMap[usi[0]], c = files.indexOf(usi[2]), r = ranks.indexOf(usi[3]);
+        if (!pt || c < 0 || r < 0) return 0;
+        return encodeMove(DROP_OFFSET + pt, r * 9 + c, 0, pt, 0);
+      }
+      const fc = files.indexOf(usi[0]), fr = ranks.indexOf(usi[1]);
+      const tc = files.indexOf(usi[2]), tr = ranks.indexOf(usi[3]);
+      if (fc < 0 || fr < 0 || tc < 0 || tr < 0) return 0;
+      const from = fr * 9 + fc, to = tr * 9 + tc;
+      const p = this.board[from];
+      if (p === EMPTY) return 0;
+      const pt = p & 15, tp = this.board[to];
+      return encodeMove(from, to, usi[4] === '+' ? 1 : 0, pt, tp !== EMPTY ? (tp & 15) : 0);
+    }
+
+    moveToUSI(move) {
+      const files = '987654321', ranks = 'abcdefghi';
+      const dropChars = ['', 'P', 'L', 'N', 'S', 'G', 'B', 'R'];
+      const to = moveTo(move), from = moveFrom(move);
+      if (from >= DROP_OFFSET) return `${dropChars[from - DROP_OFFSET]}*${files[SQ_C[to]]}${ranks[SQ_R[to]]}`;
+      return `${files[SQ_C[from]]}${ranks[SQ_R[from]]}${files[SQ_C[to]]}${ranks[SQ_R[to]]}${moveProm(move) ? '+' : ''}`;
+    }
+
+    formatMoveJapanese(move, prevTo) {
+      const FILES_ZEN = ['９', '８', '７', '６', '５', '４', '３', '２', '１'];
+      const RANKS_KAN = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
+      const PT_NAME = ['', '歩', '香', '桂', '銀', '金', '角', '飛', '玉', 'と', '成香', '成桂', '成銀', '', '馬', '龍'];
+      const mark = this.turn === SENTE ? '▲' : '△';
+      const to = moveTo(move), from = moveFrom(move), pt = movePt(move), prom = moveProm(move);
+      const destStr = (prevTo === to) ? '同' : (FILES_ZEN[SQ_C[to]] + RANKS_KAN[SQ_R[to]]);
+      const pName = PT_NAME[pt];
+      if (from >= DROP_OFFSET) return `${mark}${destStr}${pName}打`;
+      const fromR = SQ_R[from], toR = SQ_R[to];
+      const canProm = (pt <= 7 && pt !== KI) && (
+        (this.turn === SENTE && (fromR <= 2 || toR <= 2)) ||
+        (this.turn === GOTE && (fromR >= 6 || toR >= 6))
+      );
+      return `${mark}${destStr}${pName}${prom ? '成' : (canProm ? '不成' : '')}`;
+    }
+
+    initBook() {
+      if (this.book) return;
+      this.book = new Map();
+      const lines = [
+        // 角換わり
+        [3, 14, '7g7f 8c8d 2g2f 8d8e 8h7g 3c3d 7i8h 4a3b 6i7h 7a6b 3i4h 5a4b 2f2e 2b7g+ 8h7g 3a2b 4g4f 2b3c 4h4g 6c6d 5i6h 6b6c 4g5f 6a5b 6h7i 6c5d 4i5h'],
+        [3, 12, '2g2f 8c8d 2f2e 8d8e 7g7f 4a3b 8h7g 3c3d 7i8h 2b7g+ 8h7g 3a2b 6i7h 2b3c 3i4h 7a6b 4g4f 6c6d 4h4g 6b6c 4g5f 5a4b 5i6h 6a5b 6h7i 6c5d 4i5h 4b3a 9g9f 9c9d 1g1f 1c1d'],
+        [3, 10, '2g2f 8c8d 7g7f 8d8e 8h7g 3c3d 7i8h 4a3b 6i7h 2b7g+ 8h7g 3a2b 3i4h 2b3c 4g4f 7a6b 4h4g 6c6d 4g5f 6b6c 5i6h 5a4b 6h7i 6a5b 4i5h 6c5d 3g3f 4b3a'],
+        [3, 10, '7g7f 8c8d 2g2f 8d8e 2f2e 4a3b 6i7h 3c3d 8h7g 2b7g+ 8i7g 7a6b 3i4h 6c6d 4g4f 6b6c 4h4g 6c5d'],
+        // 相掛かり
+        [3, 10, '2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 2e2d 2c2d 2h2d 8e8f 8g8f 8b8f P*2c 8f8d 2d2h P*8g 3i3h 7a6b 7g7f 3c3d 5i6h 6a5b 4i5h 5a4b 9g9f 9c9d 4g4f 6c6d 3h4g 6b6c 3g3f'],
+        [3, 8,  '2g2f 8c8d 2f2e 8d8e 6i7h 4a3b 3i3h 7a7b 9g9f 9c9d 2e2d 2c2d 2h2d P*2c 2d2f 8e8f 8g8f 8b8f P*8g 8f8d 7g7f 3c3d 4g4f 6a5b 3h4g 5a4b 5i6h'],
+        // 矢倉・雁木
+        [3, 9,  '7g7f 8c8d 7i6h 3c3d 6g6f 7a6b 5g5f 5c5d 3i4h 3a4b 4i5h 4a3b 6i7h 5a4a 5i6i 6a5b 6h7g 4b3c 8h7i 4a3a 2g2f 8d8e 3g3f 6c6d'],
+        [3, 8,  '7g7f 8c8d 6g6f 3c3d 7i6h 7a6b 5g5f 5c5d 3i4h 3a4b 6i7h 4a3b 4i5h 6a5b 6h7g 5a4a 8h7i 4b3c 5i6i 4a3a'],
+        [3, 8,  '7g7f 8c8d 7i6h 8d8e 8h7g 3c3d 2g2f 4a3b 6i7h 7a6b 3i4h 6c6d 5i6i 5a4b 6i7i 6a5b 4i5h 6b6c'],
+        // 対振り飛車（四間・中・三間）
+        [3, 10, '7g7f 3c3d 2g2f 4c4d 2f2e 2b3c 3i4h 8b4b 5i6h 3a3b 6h7h 5a6b 5g5f 6b7b 4i5h 7b8b 6g6f 7a7b 7i6h 4a5b'],
+        [3, 9,  '7g7f 3c3d 2g2f 4c4d 3i4h 8b4b 5i6h 3a3b 6h7h 5a6b 2f2e 2b3c 5g5f 6b7b 4i5h 7b8b 3g3f 4a5b 4h5g 7a7b'],
+        [3, 10, '7g7f 3c3d 2g2f 5c5d 2f2e 8b5b 3i4h 5d5e 5i6h 5a6b 6h7h 6b7b 4i5h 7b8b 3g3f 3a4b 4h3g 4b5c'],
+        [3, 8,  '2g2f 3c3d 7g7f 5c5d 2f2e 8b5b 3i4h 5d5e 5i6h 5a6b 6h7h 6b7b 5g5f 5e5f 4h5g'],
+        [3, 9,  '7g7f 3c3d 2g2f 8b3b 3i4h 5a6b 5i6h 6b7b 6h7h 7b8b 2f2e 2b3c 5g5f 3a4b 4i5h 4a5b 3g3f 4c4d 6g6f 7a7b 7i6h'],
+        // 後手対策（振り飛車・石田流・棒銀・早交換・筋違い角・端歩）
+        [2, 12, '5g5f 8c8d 7g7f 8d8e 8h7g 3c3d 2h5h 7a6b 5i4h 5a4b 4h3h 4b3b 3h2h 2b3c 3i3h 3b2b 6i5i 6c6d 4i3i 6b6c'],
+        [2, 12, '5g5f 8c8d 5f5e 3c3d 2h5h 7a6b 5i4h 5a4b 4h3h 4b3b'],
+        [2, 12, '5g5f 8c8d 2h5h 8d8e 5f5e 3c3d 3i4h 7a6b'],
+        [2, 12, '6g6f 8c8d 7g7f 8d8e 8h7g 3c3d 2h6h 7a6b 5i4h 5a4b 4h3h 4b3b 3h2h 2b3c 3i3h 3b2b 6i5h 6c6d 4i3i 6b6c'],
+        [2, 12, '3g3f 8c8d 7g7f 8d8e 8h7g 3c3d 2g2f 4a3b 7i8h 2b7g+ 8h7g'],
+        [2, 12, '1g1f 8c8d 7g7f 8d8e 8h7g 3c3d 2g2f 4a3b'],
+        [2, 12, '9g9f 8c8d 7g7f 8d8e 8h7g 3c3d 2g2f 4a3b'],
+        [2, 12, '7g7f 8c8d 7f7e 8d8e 8h7g 3c3d 2h7h 7a6b 5i4h 5a4b 4h3h 4b3b 3h2h 2b3c 3i3h 3b2b 6i5h 6c6d 4i3i 6b6c'],
+        [2, 12, '2g2f 8c8d 2f2e 8d8e 3i3h 4a3b 3h2g 3c3d 2g2f 2b3c 7g7f 3a2b 6i7h 7a6b'],
+        [2, 12, '7g7f 3c3d 8h2b+ 3a2b 7i8h 8c8d 6i7h 8d8e 2g2f 7a6b 3i4h 4a3b 5i6h 5a4b 6h7i 6a5b'],
+        [2, 12, '7g7f 3c3d 8h2b+ 3a2b B*4e 7a6b 4e3d 5a4b 3d5f 8c8d 5i6h 8d8e'],
+        // 先手対策
+        [1, 12, '7g7f 1c1d 2g2f 8c8d 2f2e 8d8e 8h7g'],
+        [1, 12, '7g7f 9c9d 2g2f 8c8d 2f2e 8d8e 8h7g'],
+        [1, 12, '7g7f 6c6d 2g2f 8c8d 2f2e 8d8e 8h7g'],
+        [1, 12, '2g2f 3c3d 7g7f 4c4d 2f2e 2b3c 3i4h 8b4b 5i6h 3a3b 6h7h'],
+      ];
+
+      const tmp = new ShogiEngine(false);
+      for (let i = 0; i < lines.length; i++) {
+        const sideMask = lines[i][0], weight = lines[i][1], moves = lines[i][2].split(/\s+/);
+        tmp.reset();
+        for (let j = 0; j < moves.length; j++) {
+          const usi = moves[j];
+          if (!usi) continue;
+          const m = tmp.usiToMove(usi);
+          const legal = tmp.getLegalMoves();
+          if (!m || legal.indexOf(m) === -1) break;
+          const turnBit = tmp.turn === SENTE ? 1 : 2;
+          if (sideMask & turnBit) {
+            const key = tmp.hashHi + '_' + tmp.hashLo;
+            let entry = this.book.get(key);
+            if (!entry) { entry = []; this.book.set(key, entry); }
+            let found = false;
+            for (let k = 0; k < entry.length; k++) {
+              if (entry[k].move === m) { entry[k].weight += weight; found = true; break; }
+            }
+            if (!found) entry.push({ move: m, weight });
+          }
+          tmp.playMove(m);
+        }
+      }
+    }
+
+    probeBook(legalMoves) {
+      if (!this.book) this.initBook();
+      const entries = this.book.get(this.hashHi + '_' + this.hashLo);
+      if (!entries || entries.length === 0) return 0;
+      let total = 0;
+      const valid = [];
+      for (let i = 0; i < entries.length; i++) {
+        if (legalMoves.indexOf(entries[i].move) !== -1) {
+          valid.push(entries[i]);
+          total += entries[i].weight;
+        }
+      }
+      if (valid.length === 0) return 0;
+      let r = Math.random() * total;
+      for (let i = 0; i < valid.length; i++) {
+        r -= valid[i].weight;
+        if (r <= 0) return valid[i].move;
+      }
+      return valid[0].move;
+    }
+
+    exportState() {
+      return {
+        board: Array.from(this.board),
+        hands: Array.from(this.hands),
+        turn: this.turn,
+        gamePly: this.gamePly,
+        histHi: Array.from(this.histHi.subarray(0, this.gamePly + 1)),
+        histLo: Array.from(this.histLo.subarray(0, this.gamePly + 1)),
+        histCheck: Array.from(this.histCheck.subarray(0, this.gamePly + 1))
+      };
+    }
+
+    importState(st) {
+      this.board.set(st.board);
+      this.hands.set(st.hands);
+      this.turn = st.turn;
+      this.ply = 0;
+      this.gamePly = st.gamePly;
+      for (let i = 0; i <= st.gamePly && i < 1024; i++) {
+        this.histHi[i] = st.histHi[i];
+        this.histLo[i] = st.histLo[i];
+        this.histCheck[i] = st.histCheck[i];
+      }
+      this.recomputeState();
+    }
+  }
+
+  root.KaguraShogi = {
+    ShogiEngine,
+    EMPTY, FU, KY, KE, GI, KI, KA, HI, OU, PROM, TO, NY, NK, NG, UM, RY,
+    SENTE, GOTE, GOTE_BIT, DROP_OFFSET, MATE_SCORE,
+    encodeMove, moveTo, moveFrom, moveProm, movePt, moveCap, isDropMove,
+    SQ_R, SQ_C
+  };
+})(typeof self !== 'undefined' ? self : this);
+  </script>
+
+  <!-- ====================================================================== -->
+  <!-- INTERACTIVE SHOGI UI, WEB WORKER CONTROLLER & AUDIO SYNTHESIZER        -->
+  <!-- ====================================================================== -->
+  <script>
+  (function () {
+    'use strict';
+
+    const KS = window.KaguraShogi;
+    const {
+      ShogiEngine, EMPTY, FU, KY, KE, GI, KI, KA, HI, OU, PROM, TO, NY, NK, NG, UM, RY,
+      SENTE, GOTE, DROP_OFFSET, MATE_SCORE, moveTo, moveFrom, moveProm, movePt, isDropMove
+    } = KS;
+
+    // --- Difficulty Presets ---
+    const LEVELS = {
+      1: { name: '初級', timeMs: 250,  maxDepth: 2,  useBook: false, randomness: 160 },
+      2: { name: '中級', timeMs: 700,  maxDepth: 6,  useBook: false, randomness: 0   },
+      3: { name: '上級', timeMs: 2000, maxDepth: 14, useBook: true,  randomness: 0   },
+      4: { name: '最強', timeMs: 4500, maxDepth: 20, useBook: true,  randomness: 0   },
+      5: { name: '超最強', timeMs: 9000, maxDepth: 22, useBook: true, randomness: 0  }
+    };
+
+    // --- Piece Visual Metadata ---
+    const PIECE_KANJI_SENTE = {
+      [FU]: '歩', [KY]: '香', [KE]: '桂', [GI]: '銀', [KI]: '金', [KA]: '角', [HI]: '飛', [OU]: '玉',
+      [TO]: 'と', [NY]: '杏', [NK]: '圭', [NG]: '全', [UM]: '馬', [RY]: '龍'
+    };
+    const PIECE_KANJI_GOTE = { ...PIECE_KANJI_SENTE, [OU]: '王' };
+    const PIECE_SCALE = {
+      [OU]: 0.94, [HI]: 0.92, [KA]: 0.92, [RY]: 0.93, [UM]: 0.93,
+      [KI]: 0.89, [GI]: 0.88, [NG]: 0.88,
+      [KE]: 0.85, [NK]: 0.85, [KY]: 0.84, [NY]: 0.84,
+      [FU]: 0.81, [TO]: 0.82
+    };
+    const HAND_ORDER = [HI, KA, KI, GI, KE, KY, FU];
+
+    function renderPieceSVG(pt, side, small) {
+      const isProm = pt > 8;
+      const kanji = (side === SENTE ? PIECE_KANJI_SENTE : PIECE_KANJI_GOTE)[pt] || '';
+      const textColor = isProm ? '#b91c1c' : '#1c1208';
+      const scale = small ? 1 : (PIECE_SCALE[pt] || 0.88);
+      const fontSize = small ? 50 : 48;
+      return `
+        <svg viewBox="0 0 100 108" class="w-full h-full block" style="transform: scale(${scale});">
+          <polygon points="50,4 88,21 95,102 5,102 12,21"
+                   fill="url(#koma-wood-grad)"
+                   stroke="#7c5320"
+                   stroke-width="3.2"
+                   stroke-linejoin="round" />
+          <polygon points="50,9 83,24 89,97 11,97 17,24"
+                   fill="none"
+                   stroke="rgba(255,248,225,0.55)"
+                   stroke-width="1.5" />
+          <text x="50" y="65"
+                text-anchor="middle"
+                dominant-baseline="central"
+                fill="${textColor}"
+                font-size="${fontSize}"
+                font-weight="700"
+                class="shogi-font">${kanji}</text>
+        </svg>
+      `;
+    }
+
+    // --- Synthesized Wooden Koma Sound (Web Audio API) ---
+    let audioCtx = null;
+    let soundEnabled = true;
+
+    function playKomaSound(isCapture, isGameOver) {
+      if (!soundEnabled) return;
+      try {
+        if (!audioCtx) {
+          const AC = window.AudioContext || window.webkitAudioContext;
+          if (!AC) return;
+          audioCtx = new AC();
+        }
+        if (audioCtx.state === 'suspended') audioCtx.resume();
+        const now = audioCtx.currentTime;
+
+        // Crisp wooden snap (short filtered noise burst)
+        const bufLen = Math.floor(audioCtx.sampleRate * 0.045);
+        const buf = audioCtx.createBuffer(1, bufLen, audioCtx.sampleRate);
+        const data = buf.getChannelData(0);
+        for (let i = 0; i < bufLen; i++) {
+          data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (bufLen * 0.16));
+        }
+        const noise = audioCtx.createBufferSource();
+        noise.buffer = buf;
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'bandpass';
+        filter.frequency.value = isCapture ? 1350 : 1650;
+        filter.Q.value = 2.2;
+
+        const nGain = audioCtx.createGain();
+        nGain.gain.setValueAtTime(isCapture ? 0.55 : 0.42, now);
+        nGain.gain.exponentialRampToValueAtTime(0.001, now + 0.045);
+
+        noise.connect(filter);
+        filter.connect(nGain);
+        nGain.connect(audioCtx.destination);
+        noise.start(now);
+
+        // Resonant kaya board body knock
+        const osc = audioCtx.createOscillator();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(isCapture ? 290 : 340, now);
+        osc.frequency.exponentialRampToValueAtTime(110, now + 0.055);
+        const oGain = audioCtx.createGain();
+        oGain.gain.setValueAtTime(isCapture ? 0.28 : 0.2, now);
+        oGain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+        osc.connect(oGain);
+        oGain.connect(audioCtx.destination);
+        osc.start(now);
+        osc.stop(now + 0.065);
+
+        if (isGameOver) {
+          const chime = audioCtx.createOscillator();
+          chime.type = 'sine';
+          chime.frequency.setValueAtTime(523.25, now + 0.12);
+          chime.frequency.setValueAtTime(659.25, now + 0.26);
+          const cGain = audioCtx.createGain();
+          cGain.gain.setValueAtTime(0.001, now + 0.1);
+          cGain.gain.linearRampToValueAtTime(0.14, now + 0.14);
+          cGain.gain.exponentialRampToValueAtTime(0.001, now + 0.65);
+          chime.connect(cGain);
+          cGain.connect(audioCtx.destination);
+          chime.start(now + 0.12);
+          chime.stop(now + 0.68);
+        }
+      } catch (_) {}
+    }
+
+    // --- Web Worker Controller with CSP-Safe Main-Thread Fallback ---
+    class EngineRunner {
+      constructor() {
+        this.worker = null;
+        this.workerReady = false;
+        this.useFallback = false;
+        this.reqId = 0;
+        this.pending = null;
+        this.fallbackEngine = null;
+        this.fallbackTimer = null;
+        this.initWorker();
+      }
+
+      initWorker() {
+        try {
+          const engineCode = document.getElementById('kagura-engine').textContent;
+          const glue = `
+            const eng = new self.KaguraShogi.ShogiEngine(true);
+            eng.initBook();
+            self.onmessage = function(e) {
+              const msg = e.data;
+              if (msg.type === 'ping') { self.postMessage({ type: 'pong' }); return; }
+              if (msg.type === 'think') {
+                eng.importState(msg.state);
+                const res = eng.think({
+                  timeMs: msg.timeMs,
+                  maxDepth: msg.maxDepth,
+                  useBook: msg.useBook,
+                  randomness: msg.randomness,
+                  onProgress: (p) => self.postMessage({ type: 'progress', id: msg.id, progress: p })
+                });
+                self.postMessage({ type: 'result', id: msg.id, result: res });
+              }
+            };
+          `;
+          const blob = new Blob([engineCode + '\n' + glue], { type: 'application/javascript' });
+          const url = URL.createObjectURL(blob);
+          const w = new Worker(url);
+          URL.revokeObjectURL(url);
+
+          const timeout = setTimeout(() => {
+            if (!this.workerReady) {
+              try { w.terminate(); } catch (_) {}
+              this.worker = null;
+              this.useFallback = true;
+            }
+          }, 600);
+
+          w.onmessage = (e) => {
+            const msg = e.data;
+            if (msg.type === 'pong') {
+              clearTimeout(timeout);
+              this.workerReady = true;
+              return;
+            }
+            if (!this.pending || msg.id !== this.pending.id) return;
+            if (msg.type === 'progress' && this.pending.onProgress) {
+              this.pending.onProgress(msg.progress);
+            } else if (msg.type === 'result') {
+              const cb = this.pending.resolve;
+              this.pending = null;
+              cb(msg.result);
+            }
+          };
+
+          w.onerror = () => {
+            clearTimeout(timeout);
+            try { w.terminate(); } catch (_) {}
+            this.worker = null;
+            this.workerReady = false;
+            this.useFallback = true;
+            if (this.pending) {
+              const p = this.pending;
+              this.pending = null;
+              this.runFallback(p.state, p.opts, p.onProgress).then(p.resolve);
+            }
+          };
+
+          this.worker = w;
+          w.postMessage({ type: 'ping' });
+        } catch (_) {
+          this.useFallback = true;
+        }
+      }
+
+      cancel() {
+        this.reqId++;
+        this.pending = null;
+        if (this.fallbackTimer) {
+          clearTimeout(this.fallbackTimer);
+          this.fallbackTimer = null;
+        }
+        if (this.worker && !this.useFallback) {
+          try { this.worker.terminate(); } catch (_) {}
+          this.worker = null;
+          this.workerReady = false;
+          this.initWorker();
+        }
+      }
+
+      think(state, opts, onProgress) {
+        const id = ++this.reqId;
+        if (this.useFallback || !this.worker) {
+          return this.runFallback(state, opts, onProgress, id);
+        }
+        return new Promise((resolve) => {
+          this.pending = { id, state, opts, onProgress, resolve };
+          this.worker.postMessage({
+            type: 'think',
+            id,
+            state,
+            timeMs: opts.timeMs,
+            maxDepth: opts.maxDepth,
+            useBook: opts.useBook,
+            randomness: opts.randomness
+          });
+        });
+      }
+
+      // Main-thread fallback with yielding so UI stays responsive if Blob Worker is blocked by CSP
+      runFallback(state, opts, onProgress, id) {
+        return new Promise((resolve) => {
+          this.fallbackTimer = setTimeout(() => {
+            if (id && id !== this.reqId) return;
+            if (!this.fallbackEngine) {
+              this.fallbackEngine = new ShogiEngine(true);
+              this.fallbackEngine.initBook();
+            }
+            this.fallbackEngine.importState(state);
+            const res = this.fallbackEngine.think({
+              timeMs: Math.min(opts.timeMs, 3500),
+              maxDepth: opts.maxDepth,
+              useBook: opts.useBook,
+              randomness: opts.randomness,
+              onProgress
+            });
+            if (!id || id === this.reqId) resolve(res);
+          }, 30);
+        });
+      }
+    }
+
+    // --- Game Controller State ---
+    const uiEngine = new ShogiEngine(false); // Lightweight main-thread engine for rules/UI
+    const runner = new EngineRunner();
+
+    let humanSide = SENTE;
+    let flipped = false;
+    let cpuLevel = 4;
+    let showEval = true;
+    let gameOver = false;
+    let gameOverReason = '';
+    let isThinking = false;
+    let isHintThinking = false;
+
+    let selectedSq = -1;       // 0..80 if board piece selected
+    let selectedHandPt = 0;    // 1..7 if komadai piece selected
+    let legalMoves = [];       // cached legal moves for current position
+    let pendingPromo = null;   // { promMove, noPromMove }
+    let lastMove = 0;
+    let hintMove = 0;
+
+    let lastEvalSente = 0;     // Sente perspective centipawns
+    let lastMateIn = 0;        // >0 Sente mates, <0 Gote mates
+
+    // Snapshots for Undo: array of { state, move, jp, prevTo }
+    let historyStack = [];
+    let kifuMoves = [];        // array of { ply, jp, move }
+
+    // --- DOM References ---
+    const $board = document.getElementById('shogi-board');
+    const $komadaiTop = document.getElementById('komadai-top');
+    const $komadaiBottom = document.getElementById('komadai-bottom');
+    const $fileCoords = document.getElementById('file-coords');
+    const $rankCoords = document.getElementById('rank-coords');
+    const $promoModal = document.getElementById('promo-modal');
+    const $promoYes = document.getElementById('promo-yes');
+    const $promoNo = document.getElementById('promo-no');
+    const $promoCancel = document.getElementById('promo-cancel');
+    const $promoYesIcon = document.getElementById('promo-yes-icon');
+    const $promoNoIcon = document.getElementById('promo-no-icon');
+
+    const $topLabel = document.getElementById('top-label');
+    const $bottomLabel = document.getElementById('bottom-label');
+    const $topDot = document.getElementById('top-turn-dot');
+    const $bottomDot = document.getElementById('bottom-turn-dot');
+    const $topCheck = document.getElementById('top-check-badge');
+    const $bottomCheck = document.getElementById('bottom-check-badge');
+    const $topThink = document.getElementById('top-thinking');
+    const $bottomThink = document.getElementById('bottom-thinking');
+    const $topThinkText = document.getElementById('top-thinking-text');
+    const $bottomThinkText = document.getElementById('bottom-thinking-text');
+
+    const $evalBarWrap = document.getElementById('eval-bar-wrap');
+    const $evalBarTop = document.getElementById('eval-bar-top');
+    const $evalTopVal = document.getElementById('eval-top-val');
+    const $evalBottomVal = document.getElementById('eval-bottom-val');
+    const $evalBadge = document.getElementById('eval-badge');
+    const $enginePanel = document.getElementById('engine-panel');
+    const $engineStats = document.getElementById('engine-stats');
+    const $enginePV = document.getElementById('engine-pv');
+
+    const $kifuList = document.getElementById('kifu-list');
+    const $moveCount = document.getElementById('move-count');
+    const $gameoverBanner = document.getElementById('gameover-banner');
+    const $gameoverBadge = document.getElementById('gameover-badge');
+    const $gameoverText = document.getElementById('gameover-text');
+
+    const $cpuLevel = document.getElementById('cpu-level');
+    const $sideSente = document.getElementById('side-sente');
+    const $sideGote = document.getElementById('side-gote');
+    const $btnNew = document.getElementById('btn-new');
+    const $btnRematch = document.getElementById('btn-rematch');
+    const $btnFlip = document.getElementById('btn-flip');
+    const $btnEvalToggle = document.getElementById('btn-eval-toggle');
+    const $btnSound = document.getElementById('btn-sound');
+    const $btnUndo = document.getElementById('btn-undo');
+    const $btnHint = document.getElementById('btn-hint');
+    const $btnResign = document.getElementById('btn-resign');
+    const $btnCopyKifu = document.getElementById('btn-copy-kifu');
+
+    // --- Helper: Format PV Array into Japanese Notation ---
+    function formatPV(pvMoves) {
+      if (!pvMoves || pvMoves.length === 0) return '—';
+      const tmp = new ShogiEngine(false);
+      tmp.importState(uiEngine.exportState());
+      let prevTo = lastMove ? moveTo(lastMove) : -1;
+      const out = [];
+      const limit = Math.min(pvMoves.length, 7);
+      for (let i = 0; i < limit; i++) {
+        const m = pvMoves[i];
+        if (!m) break;
+        out.push(tmp.formatMoveJapanese(m, prevTo));
+        prevTo = moveTo(m);
+        tmp.makeMove(m);
+      }
+      return out.join(' ');
+    }
+
+    // --- Evaluation Display ---
+    function updateEvalUI(scoreFromSide, sideToMove, mateIn) {
+      const senteScore = sideToMove === SENTE ? scoreFromSide : -scoreFromSide;
+      lastEvalSente = senteScore;
+
+      let winPctSente = 50;
+      let badgeText = '互角 (0)';
+      if (Math.abs(senteScore) >= MATE_SCORE - 200) {
+        const plies = mateIn || Math.max(1, MATE_SCORE - Math.abs(senteScore));
+        if (senteScore > 0) {
+          winPctSente = 99;
+          badgeText = `先手詰み (${plies}手)`;
+          lastMateIn = plies;
+        } else {
+          winPctSente = 1;
+          badgeText = `後手詰み (${plies}手)`;
+          lastMateIn = -plies;
+        }
+      } else {
+        lastMateIn = 0;
+        winPctSente = Math.round(100 / (1 + Math.exp(-senteScore / 460)));
+        winPctSente = Math.max(2, Math.min(98, winPctSente));
+        const abs = Math.abs(senteScore);
+        let label = '互角';
+        if (abs >= 1200) label = senteScore > 0 ? '先手勝勢' : '後手勝勢';
+        else if (abs >= 550) label = senteScore > 0 ? '先手優勢' : '後手優勢';
+        else if (abs >= 220) label = senteScore > 0 ? '先手有利' : '後手有利';
+        else if (abs >= 90) label = senteScore > 0 ? '先手やや良' : '後手やや良';
+        const sign = senteScore > 0 ? '+' : '';
+        badgeText = `${label} (${sign}${senteScore})`;
+      }
+
+      $evalBadge.textContent = badgeText;
+
+      // Top of bar corresponds to topSide (GOTE when not flipped, SENTE when flipped)
+      const topSide = flipped ? SENTE : GOTE;
+      const topPct = topSide === SENTE ? winPctSente : (100 - winPctSente);
+      const bottomPct = 100 - topPct;
+      $evalBarTop.style.height = `${topPct}%`;
+      $evalTopVal.textContent = `${topPct}`;
+      $evalBottomVal.textContent = `${bottomPct}`;
+    }
+
+    // --- Board Rendering ---
+    function renderAll() {
+      const topSide = flipped ? SENTE : GOTE;
+      const bottomSide = flipped ? GOTE : SENTE;
+
+      // Coordinates
+      const files = ['９', '８', '７', '６', '５', '４', '３', '２', '１'];
+      const ranks = ['一', '二', '三', '四', '五', '六', '七', '八', '九'];
+      if (flipped) { files.reverse(); ranks.reverse(); }
+      $fileCoords.innerHTML = files.map(f => `<span>${f}</span>`).join('');
+      $rankCoords.innerHTML = ranks.map(r => `<span>${r}</span>`).join('');
+
+      // Player labels & turn indicators
+      const lvName = LEVELS[cpuLevel].name;
+      const describeSide = (s) => {
+        const mark = s === SENTE ? '▲ 先手' : '△ 後手';
+        return s === humanSide ? `${mark} あなた` : `${mark} CPU (${lvName})`;
+      };
+      $topLabel.textContent = describeSide(topSide);
+      $bottomLabel.textContent = describeSide(bottomSide);
+
+      $topDot.className = `w-2.5 h-2.5 rounded-full shrink-0 transition-colors ${!gameOver && uiEngine.turn === topSide ? 'bg-amber-600' : 'bg-[var(--border)]'}`;
+      $bottomDot.className = `w-2.5 h-2.5 rounded-full shrink-0 transition-colors ${!gameOver && uiEngine.turn === bottomSide ? 'bg-amber-600' : 'bg-[var(--border)]'}`;
+
+      const topInChk = uiEngine.inCheck(topSide);
+      const bottomInChk = uiEngine.inCheck(bottomSide);
+      $topCheck.classList.toggle('hidden', !topInChk);
+      $bottomCheck.classList.toggle('hidden', !bottomInChk);
+
+      const cpuSide = humanSide ^ 1;
+      $topThink.classList.toggle('hidden', !(isThinking && topSide === cpuSide));
+      $bottomThink.classList.toggle('hidden', !(isThinking && bottomSide === cpuSide));
+
+      // Compute legal targets for currently selected piece/hand
+      const targetMap = new Map(); // toSq -> Array of moves
+      if (!gameOver && !isThinking && uiEngine.turn === humanSide) {
+        if (selectedSq >= 0) {
+          for (let i = 0; i < legalMoves.length; i++) {
+            const m = legalMoves[i];
+            if (!isDropMove(m) && moveFrom(m) === selectedSq) {
+              const to = moveTo(m);
+              if (!targetMap.has(to)) targetMap.set(to, []);
+              targetMap.get(to).push(m);
+            }
+          }
+        } else if (selectedHandPt > 0) {
+          const dropFrom = DROP_OFFSET + selectedHandPt;
+          for (let i = 0; i < legalMoves.length; i++) {
+            const m = legalMoves[i];
+            if (moveFrom(m) === dropFrom) {
+              const to = moveTo(m);
+              if (!targetMap.has(to)) targetMap.set(to, []);
+              targetMap.get(to).push(m);
+            }
+          }
+        }
+      }
+
+      const lastFrom = (lastMove && !isDropMove(lastMove)) ? moveFrom(lastMove) : -1;
+      const lastTo = lastMove ? moveTo(lastMove) : -1;
+      const hintFrom = (hintMove && !isDropMove(hintMove)) ? moveFrom(hintMove) : -1;
+      const hintTo = hintMove ? moveTo(hintMove) : -1;
+      const checkedKingSq = uiEngine.inCheck(uiEngine.turn) ? uiEngine.kingSq[uiEngine.turn] : -1;
+
+      // Build 81 board cells
+      const frag = document.createDocumentFragment();
+      for (let viewIdx = 0; viewIdx < 81; viewIdx++) {
+        const sq = flipped ? (80 - viewIdx) : viewIdx;
+        const cell = document.createElement('div');
+        cell.className = 'board-cell flex items-center justify-center cursor-pointer';
+        cell.dataset.sq = sq;
+
+        if (sq === checkedKingSq) cell.classList.add('cell-check');
+        if (sq === lastFrom || sq === lastTo) cell.classList.add('cell-last-move');
+        if (sq === selectedSq) cell.classList.add('cell-selected');
+        if (sq === hintFrom) cell.classList.add('cell-hint-from');
+        if (sq === hintTo) cell.classList.add('cell-hint-to');
+
+        const p = uiEngine.board[sq];
+        if (p !== EMPTY) {
+          const pt = p & 15;
+          const side = p >> 4;
+          const isTopOwned = (side === topSide);
+          const wrap = document.createElement('div');
+          wrap.className = `piece-wrap w-[90%] h-[90%] flex items-center justify-center pointer-events-none ${isTopOwned ? 'piece-rotated' : ''}`;
+          wrap.innerHTML = renderPieceSVG(pt, side, false);
+          cell.appendChild(wrap);
+        }
+
+        if (targetMap.has(sq)) {
+          if (p !== EMPTY) {
+            const ring = document.createElement('div');
+            ring.className = 'legal-capture';
+            cell.appendChild(ring);
+          } else {
+            const dot = document.createElement('div');
+            dot.className = 'legal-dot';
+            cell.appendChild(dot);
+          }
+        }
+
+        cell.addEventListener('click', () => onSquareClick(sq, targetMap));
+        frag.appendChild(cell);
+      }
+      $board.innerHTML = '';
+      $board.appendChild(frag);
+
+      // Render Komadai
+      renderKomadai($komadaiTop, topSide);
+      renderKomadai($komadaiBottom, bottomSide);
+
+      // Buttons enabled state
+      $btnUndo.disabled = historyStack.length === 0;
+      $btnHint.disabled = gameOver || isThinking || isHintThinking || uiEngine.turn !== humanSide;
+      $btnResign.disabled = gameOver;
+
+      // Eval visibility
+      $evalBarWrap.classList.toggle('hidden', !showEval);
+      $enginePanel.classList.toggle('hidden', !showEval);
+      $btnEvalToggle.textContent = showEval ? '形勢: 表示' : '形勢: 非表示';
+
+      // Update eval bar orientation
+      updateEvalUI(lastEvalSente, SENTE, Math.abs(lastMateIn));
+    }
+
+    function renderKomadai(container, side) {
+      container.innerHTML = '';
+      const isMine = (side === humanSide && !gameOver && !isThinking && uiEngine.turn === humanSide);
+      const hintDropPt = (hintMove && isDropMove(hintMove) && side === uiEngine.turn) ? (moveFrom(hintMove) - DROP_OFFSET) : 0;
+
+      let any = false;
+      for (let i = 0; i < HAND_ORDER.length; i++) {
+        const pt = HAND_ORDER[i];
+        const cnt = uiEngine.hands[side * 8 + pt];
+        if (cnt <= 0) continue;
+        any = true;
+
+        const btn = document.createElement('button');
+        const isSel = (isMine && selectedHandPt === pt);
+        const isHint = (hintDropPt === pt);
+        btn.className = `relative flex items-center gap-0.5 px-1.5 py-0.5 rounded transition ${
+          isSel ? 'bg-amber-600/35 ring-2 ring-amber-800 scale-105' :
+          isHint ? 'bg-emerald-500/30 ring-2 ring-emerald-700' :
+          isMine ? 'hover:bg-black/10 cursor-pointer' : 'cursor-default'
+        }`;
+        btn.innerHTML = `
+          <div class="w-7 h-8 pointer-events-none">${renderPieceSVG(pt, side, true)}</div>
+          ${cnt > 1 ? `<span class="text-xs font-bold text-[#2b1a08] font-mono tabular-nums -ml-0.5">${cnt}</span>` : ''}
+        `;
+        if (isMine) {
+          btn.addEventListener('click', () => {
+            selectedSq = -1;
+            selectedHandPt = (selectedHandPt === pt) ? 0 : pt;
+            renderAll();
+          });
+        }
+        container.appendChild(btn);
+      }
+
+      if (!any) {
+        const empty = document.createElement('span');
+        empty.className = 'text-xs text-[#573a15]/70 px-1 select-none';
+        empty.textContent = '持ち駒なし';
+        container.appendChild(empty);
+      }
+    }
+
+    function renderKifu() {
+      $moveCount.textContent = `(${kifuMoves.length}手)`;
+      if (kifuMoves.length === 0) {
+        $kifuList.innerHTML = '<div class="text-[var(--muted-foreground)] text-center py-6">まだ手が指されていません</div>';
+        return;
+      }
+      const rows = [];
+      for (let i = 0; i < kifuMoves.length; i += 2) {
+        const m1 = kifuMoves[i];
+        const m2 = kifuMoves[i + 1];
+        const isLatest1 = (i === kifuMoves.length - 1);
+        const isLatest2 = (i + 1 === kifuMoves.length - 1);
+        rows.push(`
+          <div class="grid grid-cols-2 gap-1 px-1 py-0.5 rounded hover:bg-[var(--card)]">
+            <div class="${isLatest1 ? 'font-bold text-[var(--primary)]' : ''} truncate">${m1.ply}. ${m1.jp}</div>
+            <div class="${isLatest2 ? 'font-bold text-[var(--primary)]' : ''} truncate">${m2 ? `${m2.ply}. ${m2.jp}` : ''}</div>
+          </div>
+        `);
+      }
+      $kifuList.innerHTML = rows.join('');
+      $kifuList.scrollTop = $kifuList.scrollHeight;
+    }
+
+    // --- User Interaction ---
+    function onSquareClick(sq, targetMap) {
+      if (gameOver || isThinking || uiEngine.turn !== humanSide) return;
+
+      // Clicking a legal destination
+      if (targetMap.has(sq)) {
+        const moves = targetMap.get(sq);
+        if (moves.length === 1) {
+          applyMove(moves[0]);
+        } else {
+          // Optional promotion choice!
+          const promMove = moves.find(m => moveProm(m) === 1);
+          const noPromMove = moves.find(m => moveProm(m) === 0);
+          openPromoModal(promMove, noPromMove);
+        }
+        return;
+      }
+
+      // Clicking own piece on board
+      const p = uiEngine.board[sq];
+      if (p !== EMPTY && (p >> 4) === humanSide) {
+        selectedHandPt = 0;
+        selectedSq = (selectedSq === sq) ? -1 : sq;
+        renderAll();
+      } else {
+        selectedSq = -1;
+        selectedHandPt = 0;
+        renderAll();
+      }
+    }
+
+    function openPromoModal(promMove, noPromMove) {
+      pendingPromo = { promMove, noPromMove };
+      const pt = movePt(promMove);
+      $promoYesIcon.innerHTML = renderPieceSVG(pt | PROM, humanSide, false);
+      $promoNoIcon.innerHTML = renderPieceSVG(pt, humanSide, false);
+      $promoModal.classList.remove('hidden');
+    }
+
+    function closePromoModal() {
+      pendingPromo = null;
+      $promoModal.classList.add('hidden');
+    }
+
+    $promoYes.addEventListener('click', () => {
+      if (!pendingPromo) return;
+      const m = pendingPromo.promMove;
+      closePromoModal();
+      applyMove(m);
+    });
+    $promoNo.addEventListener('click', () => {
+      if (!pendingPromo) return;
+      const m = pendingPromo.noPromMove;
+      closePromoModal();
+      applyMove(m);
+    });
+    $promoCancel.addEventListener('click', () => {
+      closePromoModal();
+      selectedSq = -1;
+      renderAll();
+    });
+
+    // --- Core Move Application ---
+    function applyMove(move) {
+      const prevState = uiEngine.exportState();
+      const prevTo = lastMove ? moveTo(lastMove) : -1;
+      const jp = uiEngine.formatMoveJapanese(move, prevTo);
+      const isCap = (uiEngine.board[moveTo(move)] !== EMPTY);
+
+      historyStack.push({
+        state: prevState,
+        lastMove,
+        lastEvalSente,
+        lastMateIn
+      });
+
+      uiEngine.playMove(move);
+      lastMove = move;
+      hintMove = 0;
+      selectedSq = -1;
+      selectedHandPt = 0;
+
+      kifuMoves.push({ ply: uiEngine.gamePly, jp, move });
+      legalMoves = uiEngine.getLegalMoves();
+
+      // Check end-of-game conditions
+      let ended = false;
+      if (legalMoves.length === 0) {
+        const winner = uiEngine.turn ^ 1;
+        endGame(winner === humanSide ? '詰み — あなたの勝ちです！' : '詰み — CPUの勝ちです', '詰み');
+        ended = true;
+      } else {
+        const rep = uiEngine.checkRepetition(true);
+        if (rep !== 0) {
+          if (rep === 2) {
+            const winner = uiEngine.turn;
+            endGame(`連続王手の千日手 — ${winner === humanSide ? 'あなたの勝ち！' : 'CPUの勝ち'}`, '反則決着');
+          } else if (rep === -2) {
+            const winner = uiEngine.turn ^ 1;
+            endGame(`連続王手の千日手 — ${winner === humanSide ? 'あなたの勝ち！' : 'CPUの勝ち'}`, '反則決着');
+          } else {
+            endGame('千日手（同一局面4回）— 引き分けです', '千日手');
+          }
+          ended = true;
+        }
+      }
+
+      playKomaSound(isCap, ended);
+      renderKifu();
+      renderAll();
+
+      if (!ended && uiEngine.turn !== humanSide) {
+        triggerCPUMove();
+      }
+    }
+
+    function endGame(message, badge) {
+      gameOver = true;
+      gameOverReason = message;
+      isThinking = false;
+      runner.cancel();
+      $gameoverBadge.textContent = badge || '対局終了';
+      $gameoverText.textContent = message;
+      $gameoverBanner.classList.remove('hidden');
+      renderAll();
+    }
+
+    // --- CPU Thinking ---
+    async function triggerCPUMove() {
+      if (gameOver) return;
+      isThinking = true;
+      const cfg = LEVELS[cpuLevel];
+      const thinkingText = `思考中 (${cfg.name})…`;
+      $topThinkText.textContent = thinkingText;
+      $bottomThinkText.textContent = thinkingText;
+      $engineStats.textContent = `探索中… (${cfg.name})`;
+      renderAll();
+
+      const snapState = uiEngine.exportState();
+      const sideAtStart = uiEngine.turn;
+
+      // Tiny delay on opening book moves so the user sees their own move settle naturally
+      const tStart = performance.now();
+      const res = await runner.think(snapState, cfg, (p) => {
+        if (!isThinking) return;
+        updateEvalUI(p.score, sideAtStart, 0);
+        const npsK = p.nps >= 1000 ? `${Math.round(p.nps / 1000)}k` : `${p.nps}`;
+        $engineStats.textContent = `深さ ${p.depth}手 · ${p.nodes.toLocaleString()}局面 (${npsK} NPS)`;
+        $enginePV.textContent = formatPV(p.pv);
+        const brief = `深さ ${p.depth}手`;
+        $topThinkText.textContent = brief;
+        $bottomThinkText.textContent = brief;
+      });
+
+      if (!isThinking || gameOver) return;
+
+      const elapsed = performance.now() - tStart;
+      if (res.book && elapsed < 260) {
+        await new Promise(r => setTimeout(r, 260 - elapsed));
+      }
+      if (!isThinking || gameOver) return;
+
+      isThinking = false;
+
+      if (!res || !res.move) {
+        endGame('CPUが投了しました — あなたの勝ちです！', '投了');
+        return;
+      }
+
+      if (res.book) {
+        $engineStats.textContent = '定跡手（プロ棋戦定跡より選択）';
+        $enginePV.textContent = formatPV(res.pv);
+      } else {
+        updateEvalUI(res.score, sideAtStart, res.mateIn);
+        const npsK = res.nps >= 1000 ? `${Math.round(res.nps / 1000)}k` : `${res.nps}`;
+        $engineStats.textContent = res.mateIn
+          ? `詰み発見 (${res.mateIn}手詰) · ${res.nodes.toLocaleString()}局面`
+          : `深さ ${res.depth}手 · ${res.nodes.toLocaleString()}局面 (${npsK} NPS)`;
+        $enginePV.textContent = formatPV(res.pv);
+      }
+
+      applyMove(res.move);
+    }
+
+    // --- Hint Feature ---
+    async function requestHint() {
+      if (gameOver || isThinking || isHintThinking || uiEngine.turn !== humanSide) return;
+      isHintThinking = true;
+      $btnHint.textContent = '解析中…';
+      $btnHint.disabled = true;
+      $engineStats.textContent = 'ヒントを計算中…';
+
+      const snapState = uiEngine.exportState();
+      const sideAtStart = uiEngine.turn;
+      const res = await runner.think(snapState, {
+        timeMs: 1800,
+        maxDepth: 16,
+        useBook: true,
+        randomness: 0
+      }, (p) => {
+        if (!isHintThinking) return;
+        updateEvalUI(p.score, sideAtStart, 0);
+        $engineStats.textContent = `ヒント探索中 · 深さ ${p.depth}手`;
+        $enginePV.textContent = formatPV(p.pv);
+      });
+
+      isHintThinking = false;
+      $btnHint.textContent = 'ヒント';
+      if (res && res.move && !gameOver && uiEngine.turn === humanSide) {
+        hintMove = res.move;
+        const prevTo = lastMove ? moveTo(lastMove) : -1;
+        const jp = uiEngine.formatMoveJapanese(res.move, prevTo);
+        $engineStats.textContent = res.book ? `おすすめ手（定跡）: ${jp}` : `おすすめ手（深さ${res.depth}手）: ${jp}`;
+        $enginePV.textContent = formatPV(res.pv);
+      }
+      renderAll();
+    }
+
+    // --- Undo (待った) ---
+    function undoMove() {
+      if (historyStack.length === 0) return;
+      runner.cancel();
+      isThinking = false;
+      isHintThinking = false;
+      gameOver = false;
+      closePromoModal();
+      $gameoverBanner.classList.add('hidden');
+      $btnHint.textContent = 'ヒント';
+
+      // Pop until it is human's turn again (usually 2 plies, or 1 ply if CPU was thinking / human just lost)
+      let targetSnap = null;
+      while (historyStack.length > 0) {
+        targetSnap = historyStack.pop();
+        kifuMoves.pop();
+        if (targetSnap.state.turn === humanSide) break;
+      }
+
+      if (targetSnap) {
+        uiEngine.importState(targetSnap.state);
+        lastMove = targetSnap.lastMove;
+        lastEvalSente = targetSnap.lastEvalSente;
+        lastMateIn = targetSnap.lastMateIn;
+      }
+      hintMove = 0;
+      selectedSq = -1;
+      selectedHandPt = 0;
+      legalMoves = uiEngine.getLegalMoves();
+      $engineStats.textContent = '待ったを実行しました';
+      $enginePV.textContent = '次の手を指してください';
+      renderKifu();
+      renderAll();
+
+      // If somehow CPU's turn (e.g. human plays Gote and undid move 1), let CPU play
+      if (uiEngine.turn !== humanSide) {
+        triggerCPUMove();
+      }
+    }
+
+    // --- New Game ---
+    function startNewGame() {
+      runner.cancel();
+      isThinking = false;
+      isHintThinking = false;
+      gameOver = false;
+      gameOverReason = '';
+      closePromoModal();
+      $gameoverBanner.classList.add('hidden');
+      $btnHint.textContent = 'ヒント';
+
+      uiEngine.reset();
+      historyStack = [];
+      kifuMoves = [];
+      lastMove = 0;
+      hintMove = 0;
+      selectedSq = -1;
+      selectedHandPt = 0;
+      lastEvalSente = 0;
+      lastMateIn = 0;
+      flipped = (humanSide === GOTE);
+      legalMoves = uiEngine.getLegalMoves();
+
+      $engineStats.textContent = '待機中 · 定跡308局面読込済';
+      $enginePV.textContent = humanSide === SENTE ? '先手番です。駒を選んで対局を開始してください' : 'CPU（先手）が初手を思考します…';
+      updateEvalUI(0, SENTE, 0);
+      renderKifu();
+      renderAll();
+
+      if (humanSide === GOTE) {
+        triggerCPUMove();
+      }
+    }
+
+    // --- Event Listeners ---
+    $btnNew.addEventListener('click', startNewGame);
+    $btnRematch.addEventListener('click', startNewGame);
+    $btnFlip.addEventListener('click', () => {
+      flipped = !flipped;
+      renderAll();
+    });
+    $btnEvalToggle.addEventListener('click', () => {
+      showEval = !showEval;
+      renderAll();
+    });
+    $btnSound.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      $btnSound.textContent = soundEnabled ? '音: ON' : '音: OFF';
+    });
+    $btnUndo.addEventListener('click', undoMove);
+    $btnHint.addEventListener('click', requestHint);
+    $btnResign.addEventListener('click', () => {
+      if (gameOver) return;
+      endGame('投了しました — CPUの勝ちです', '投了');
+      playKomaSound(false, true);
+    });
+
+    $cpuLevel.addEventListener('change', (e) => {
+      cpuLevel = Number(e.target.value);
+      renderAll();
+    });
+
+    function updateSideButtons() {
+      const activeCls = 'py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer bg-[var(--primary)] text-[var(--primary-foreground)] border-transparent';
+      const inactiveCls = 'py-1.5 rounded-md text-xs font-semibold border transition cursor-pointer bg-[var(--background)] text-[var(--foreground)] border-[var(--border)] hover:bg-[var(--secondary)]';
+      $sideSente.className = humanSide === SENTE ? activeCls : inactiveCls;
+      $sideGote.className = humanSide === GOTE ? activeCls : inactiveCls;
+    }
+
+    $sideSente.addEventListener('click', () => {
+      if (humanSide === SENTE) return;
+      humanSide = SENTE;
+      updateSideButtons();
+      startNewGame();
+    });
+    $sideGote.addEventListener('click', () => {
+      if (humanSide === GOTE) return;
+      humanSide = GOTE;
+      updateSideButtons();
+      startNewGame();
+    });
+
+    $btnCopyKifu.addEventListener('click', async () => {
+      if (kifuMoves.length === 0) return;
+      const text = kifuMoves.map(m => `${m.ply}. ${m.jp}`).join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        $btnCopyKifu.textContent = 'コピー済!';
+        setTimeout(() => { $btnCopyKifu.textContent = 'コピー'; }, 1500);
+      } catch (_) {
+        $btnCopyKifu.textContent = '失敗';
+        setTimeout(() => { $btnCopyKifu.textContent = 'コピー'; }, 1500);
+      }
+    });
+
+    // Boot
+    updateSideButtons();
+    startNewGame();
+  })();
+  </script>
+</body>
+</html>
